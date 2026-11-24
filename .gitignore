@@ -1,0 +1,15 @@
+# 防止公司資料被意外上傳到 GitHub：
+# 預設忽略所有資料檔，只允許 examples/ 裡的假資料
+*.csv
+*.xlsx
+*.xls
+!examples/*.csv
+
+# 程式輸出
+output/
+
+# Python 暫存
+__pycache__/
+*.pyc
+.venv/
+venv/
