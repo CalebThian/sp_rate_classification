@@ -25,7 +25,12 @@ def main():
     df, enc = read_csv(args.input, config.ENCODINGS_TO_TRY)
     print(f"讀取 {args.input}（編碼 {enc}）：{len(df)} 列，{df[config.GROUP_COLUMN].nunique()} 個 {config.GROUP_COLUMN}")
 
-    result = classify(df, config.GROUP_COLUMN, rules.summarize, rules.RULES)
+    result = classify(
+        df, config.GROUP_COLUMN, rules.summarize, rules.CATEGORIES,
+        mode=rules.COMPARE_MODE,
+        high_th=rules.HIGH_THRESHOLD,
+        low_th=rules.LOW_THRESHOLD,
+    )
 
     out_dir = os.path.dirname(args.output)
     if out_dir:

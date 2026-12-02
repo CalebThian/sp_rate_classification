@@ -2,99 +2,75 @@
 """
 rules.py — 你唯一需要修改的檔案
 
-這個檔案分成三部分：
-  第 1 部分：門檻數字（把 SOP 上的數字填進來）
-  第 2 部分：summarize() — 把同一個 OPER_NAME 的多列 detail 資料，整理成幾個「指標」
-  第 3 部分：RULES — 依照 SOP 寫的分類規則，由上往下檢查，第一條符合的就採用
+判斷流程（每個 OPER_NAME 都走一次）：
+  步驟 1  summarize()  ：從 detail 資料算出指標（量測類別、min Cpk、目前抽樣率……）
+  步驟 2  CATEGORIES   ：依指標判斷「製程類別」，例如「ECD 且 Cpk < 1.5」，並查出該類別的標準抽樣率
+  步驟 3  門檻比較     ：比較「目前抽樣率」和「標準抽樣率」，判定 過高 / 過低 / 正常
 
-⚠ 目前檔案裡的規則和數字全部是「示範用的假規則」，
-  欄位名稱也是配合 examples/fake_detail.csv 編出來的。
-  請在公司電腦上依照真正的 SOP 和真正的欄位名稱改寫。
+⚠ 目前的欄位名稱、類別、數字全部是示範用的假資料。
+  請在公司電腦上依真實欄位與 SOP 修改。
 """
 
-from engine import Rule
+from engine import Category
 
 # =====================================================================
-# 第 1 部分：門檻數字（示範值，請換成 SOP 的數字）
-# =====================================================================
-MIN_DATA_COUNT = 30      # 資料筆數少於這個數字，視為「資料不足」
-CPK_LOW = 1.33           # Cpk 低於這個值，視為不穩定
-CPK_HIGH = 1.67          # Cpk 高於這個值，視為很穩定
-OVER_OI_TOLERANCE = 0.10 # 實際抽樣率超過 OI 規定 10% 以上，視為多量
-
-
-# =====================================================================
-# 第 2 部分：summarize()
+# 步驟 1：summarize()
 #
-# 輸入 group：同一個 OPER_NAME 的所有 detail 列（pandas DataFrame）
-# 輸出：一個 dict，key 是指標名稱，value 是數字或文字
-#
-# 這些指標會：
-#   (1) 給下面的規則使用
-#   (2) 一起寫進輸出的 CSV，方便工程師核對
+# 輸入 group：同一個 OPER_NAME 的所有 detail 列
+# 輸出 dict：一定要有 "目前抽樣率"，其他指標給 CATEGORIES 判斷用
 # =====================================================================
 def summarize(group):
-    # 每個 item 先算自己的 Cpk = min(external, internal)
-    # REG（overlay）只看 internal
+    # 每個 item 的 Cpk = min(external, internal)；REG 只看 internal
     item_cpk = group[["CPK_EXT", "CPK_INT"]].min(axis=1)
     is_reg = group["MEAS_TYPE"] == "REG"
     item_cpk[is_reg] = group.loc[is_reg, "CPK_INT"]
 
-    # 整個站點取最低的那個 item → min Cpk item
-    worst_row = item_cpk.idxmin()
-
     return {
         "量測類別": group["MEAS_TYPE"].iloc[0],
-        "資料筆數": int(group["DATA_COUNT"].min()),
         "min_cpk": round(float(item_cpk.min()), 3),
-        "min_cpk_item": group.loc[worst_row, "ITEM_NAME"],
-        "OI抽樣率": float(group["OI_SAMPLING_RATE"].iloc[0]),
-        "實際抽樣率": float(group["ACTUAL_SAMPLING_RATE"].iloc[0]),
+        "min_cpk_item": group.loc[item_cpk.idxmin(), "ITEM_NAME"],
+        "目前抽樣率": float(group["ACTUAL_SAMPLING_RATE"].iloc[0]),
     }
 
 
 # =====================================================================
-# 第 3 部分：RULES
+# 步驟 2：CATEGORIES — 製程類別與標準抽樣率
 #
-# 每條規則有四個部分：
-#   name   ：規則名稱（建議寫 SOP 的條號，方便追溯）
-#   label  ：符合時給的分類，例如 "過高"、"過低"、"正常"
-#   when   ：判斷條件。s 就是上面 summarize() 回傳的 dict
-#   reason ：說明文字。{大括號} 裡可以放指標名稱，會自動換成數值
+# 每個類別有三個部分：
+#   name          ：類別名稱
+#   when          ：屬於這個類別的條件（s 是 summarize() 的結果）
+#   standard_rate ：這個類別的標準抽樣率（0.5 = 50%）
 #
-# 規則「由上往下」檢查，第一條符合的就採用，後面的不再看。
-# 所以越優先、越嚴格的規則要放越上面。
+# 由上往下比對，第一個符合的類別就是答案。
+# 都不符合的站點會標為「未分類」，提醒你可能漏了某個類別。
 # =====================================================================
-RULES = [
-    Rule(
-        name="示範1：資料不足且抽樣不足",
-        label="過低",
-        when=lambda s: s["資料筆數"] < MIN_DATA_COUNT
-                       and s["實際抽樣率"] < s["OI抽樣率"],
-        reason="資料只有 {資料筆數} 筆，實際抽樣率 {實際抽樣率:.0%} 低於 OI {OI抽樣率:.0%}",
-    ),
-    Rule(
-        name="示範2：Cpk 不穩定",
-        label="過低",
-        when=lambda s: s["min_cpk"] < CPK_LOW,
-        reason="min Cpk = {min_cpk}（item：{min_cpk_item}），低於 " + str(CPK_LOW),
-    ),
-    Rule(
-        name="示範3：實際量得比 OI 多",
-        label="過高",
-        when=lambda s: s["實際抽樣率"] > s["OI抽樣率"] * (1 + OVER_OI_TOLERANCE),
-        reason="實際抽樣率 {實際抽樣率:.0%} 高於 OI {OI抽樣率:.0%}",
-    ),
-    Rule(
-        name="示範4：Cpk 很穩定",
-        label="過高",
-        when=lambda s: s["min_cpk"] >= CPK_HIGH,
-        reason="min Cpk = {min_cpk}，已達 " + str(CPK_HIGH) + "，可評估降低抽樣",
-    ),
-    Rule(
-        name="示範5：其他",
-        label="正常",
-        when=lambda s: True,
-        reason="未觸發其他規則",
-    ),
+CATEGORIES = [
+    Category("ECD, Cpk<1.5",  lambda s: s["量測類別"] == "ECD" and s["min_cpk"] < 1.5,  standard_rate=0.50),
+    Category("ECD, Cpk>=1.5", lambda s: s["量測類別"] == "ECD" and s["min_cpk"] >= 1.5, standard_rate=0.25),
+    Category("DCD, Cpk<1.5",  lambda s: s["量測類別"] == "DCD" and s["min_cpk"] < 1.5,  standard_rate=0.50),
+    Category("DCD, Cpk>=1.5", lambda s: s["量測類別"] == "DCD" and s["min_cpk"] >= 1.5, standard_rate=0.25),
+    Category("THK, Cpk<1.5",  lambda s: s["量測類別"] == "THK" and s["min_cpk"] < 1.5,  standard_rate=0.25),
+    Category("THK, Cpk>=1.5", lambda s: s["量測類別"] == "THK" and s["min_cpk"] >= 1.5, standard_rate=0.10),
+    # REG 範例：示範某個類別可以有自己的門檻（覆蓋下面的共用門檻）
+    Category("REG", lambda s: s["量測類別"] == "REG", standard_rate=0.25,
+             high_threshold=0.30, low_threshold=0.05),
 ]
+
+
+# =====================================================================
+# 步驟 3：門檻
+#
+# COMPARE_MODE 決定「差距」怎麼算：
+#   "relative"（相對）：差距 = (目前 - 標準) / 標準
+#                       例：標準 25%、目前 30% → 差距 +20%
+#   "absolute"（絕對）：差距 = 目前 - 標準
+#                       例：標準 25%、目前 30% → 差距 +5 個百分點
+#
+# 判定：
+#   差距 >  HIGH_THRESHOLD   → 過高
+#   差距 < -LOW_THRESHOLD    → 過低
+#   其他（含剛好等於門檻）    → 正常
+# =====================================================================
+COMPARE_MODE = "relative"
+HIGH_THRESHOLD = 0.20
+LOW_THRESHOLD = 0.20
