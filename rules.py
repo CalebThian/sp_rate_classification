@@ -2,75 +2,104 @@
 """
 rules.py — 你唯一需要修改的檔案
 
-判斷流程（每個 OPER_NAME 都走一次）：
-  步驟 1  summarize()  ：從 detail 資料算出指標（量測類別、min Cpk、目前抽樣率……）
-  步驟 2  CATEGORIES   ：依指標判斷「製程類別」，例如「ECD 且 Cpk < 1.5」，並查出該類別的標準抽樣率
-  步驟 3  門檻比較     ：比較「目前抽樣率」和「標準抽樣率」，判定 過高 / 過低 / 正常
+📌 所有抽樣率、門檻一律用「百分比數字」：100 = 100%，25 = 25%，1 = 1%
 
-⚠ 目前的欄位名稱、類別、數字全部是示範用的假資料。
+判斷流程（每個 OPER_NAME 都走一次）：
+  步驟 1  COLUMNS        ：從 CSV 取出 4 個欄位（抽樣率、Min Cpk、SPEC、站點類別）
+  步驟 2  CATEGORIES     ：判斷製程類別，取得「標準抽樣率」
+  步驟 3  門檻比較        ：目前抽樣率 vs 標準 → 正常 / 過高 / 過低（初步分類）
+  步驟 4  SPECIAL_RULES  ：另外三種類別的判斷；符合時「覆蓋」初步分類
+
+⚠ 目前的欄位名稱、類別、數字、特殊規則全部是示範用的假內容。
   請在公司電腦上依真實欄位與 SOP 修改。
 """
 
-from engine import Category
+from engine import Category, SpecialRule
 
 # =====================================================================
-# 步驟 1：summarize()
-#
-# 輸入 group：同一個 OPER_NAME 的所有 detail 列
-# 輸出 dict：一定要有 "目前抽樣率"，其他指標給 CATEGORIES 判斷用
+# 步驟 1：欄位對照
+#   左邊：程式內部使用的名稱（不要改）
+#   右邊：真實 CSV 的欄位名稱（改成你的）
 # =====================================================================
-def summarize(group):
-    # 每個 item 的 Cpk = min(external, internal)；REG 只看 internal
-    item_cpk = group[["CPK_EXT", "CPK_INT"]].min(axis=1)
-    is_reg = group["MEAS_TYPE"] == "REG"
-    item_cpk[is_reg] = group.loc[is_reg, "CPK_INT"]
+COLUMNS = {
+    "抽樣率": "SAMPLING_RATE",
+    "min_cpk": "MIN_CPK",
+    "spec": "SPEC",
+    "站點類別": "OPER_TYPE",
+}
 
-    return {
-        "量測類別": group["MEAS_TYPE"].iloc[0],
-        "min_cpk": round(float(item_cpk.min()), 3),
-        "min_cpk_item": group.loc[item_cpk.idxmin(), "ITEM_NAME"],
-        "目前抽樣率": float(group["ACTUAL_SAMPLING_RATE"].iloc[0]),
-    }
+# 這些欄位不能是空值，空值的站點會標為「無法判斷」
+# （空值跟數字比較永遠是「否」，若不擋下會被誤判成正常）
+# 如果 SOP 允許某欄是空的（例如 SPEC 空白有特殊意義），就把它從清單拿掉
+REQUIRED_FIELDS = ["抽樣率", "min_cpk", "spec", "站點類別"]
 
 
 # =====================================================================
-# 步驟 2：CATEGORIES — 製程類別與標準抽樣率
-#
-# 每個類別有三個部分：
-#   name          ：類別名稱
-#   when          ：屬於這個類別的條件（s 是 summarize() 的結果）
-#   standard_rate ：這個類別的標準抽樣率（0.5 = 50%）
-#
-# 由上往下比對，第一個符合的類別就是答案。
-# 都不符合的站點會標為「未分類」，提醒你可能漏了某個類別。
+# 步驟 2：製程類別與標準抽樣率
+#   s 裡可以用的指標：s["抽樣率"]、s["min_cpk"]、s["spec"]、s["站點類別"]
+#   由上往下比對，第一個符合的類別就採用；都不符合 → 「未分類」
 # =====================================================================
 CATEGORIES = [
-    Category("ECD, Cpk<1.5",  lambda s: s["量測類別"] == "ECD" and s["min_cpk"] < 1.5,  standard_rate=0.50),
-    Category("ECD, Cpk>=1.5", lambda s: s["量測類別"] == "ECD" and s["min_cpk"] >= 1.5, standard_rate=0.25),
-    Category("DCD, Cpk<1.5",  lambda s: s["量測類別"] == "DCD" and s["min_cpk"] < 1.5,  standard_rate=0.50),
-    Category("DCD, Cpk>=1.5", lambda s: s["量測類別"] == "DCD" and s["min_cpk"] >= 1.5, standard_rate=0.25),
-    Category("THK, Cpk<1.5",  lambda s: s["量測類別"] == "THK" and s["min_cpk"] < 1.5,  standard_rate=0.25),
-    Category("THK, Cpk>=1.5", lambda s: s["量測類別"] == "THK" and s["min_cpk"] >= 1.5, standard_rate=0.10),
-    # REG 範例：示範某個類別可以有自己的門檻（覆蓋下面的共用門檻）
-    Category("REG", lambda s: s["量測類別"] == "REG", standard_rate=0.25,
-             high_threshold=0.30, low_threshold=0.05),
+    Category("ECD, Cpk<1.5",  lambda s: s["站點類別"] == "ECD" and s["min_cpk"] < 1.5,  standard_rate=50),
+    Category("ECD, Cpk>=1.5", lambda s: s["站點類別"] == "ECD" and s["min_cpk"] >= 1.5, standard_rate=25),
+    Category("DCD, Cpk<1.5",  lambda s: s["站點類別"] == "DCD" and s["min_cpk"] < 1.5,  standard_rate=50),
+    Category("DCD, Cpk>=1.5", lambda s: s["站點類別"] == "DCD" and s["min_cpk"] >= 1.5, standard_rate=25),
+    Category("THK, Cpk<1.5",  lambda s: s["站點類別"] == "THK" and s["min_cpk"] < 1.5,  standard_rate=25),
+    Category("THK, Cpk>=1.5", lambda s: s["站點類別"] == "THK" and s["min_cpk"] >= 1.5, standard_rate=10),
+    # 某個類別可以有自己的門檻，覆蓋下面的共用門檻
+    Category("REG", lambda s: s["站點類別"] == "REG", standard_rate=25,
+             high_threshold=30, low_threshold=5),
 ]
 
 
 # =====================================================================
-# 步驟 3：門檻
+# 步驟 3：門檻比較
 #
-# COMPARE_MODE 決定「差距」怎麼算：
-#   "relative"（相對）：差距 = (目前 - 標準) / 標準
-#                       例：標準 25%、目前 30% → 差距 +20%
+# COMPARE_MODE：
+#   "relative"（相對）：差距 = (目前 - 標準) / 標準 × 100
+#                       例：標準 25、目前 30 → 差距 +20（多了兩成）
 #   "absolute"（絕對）：差距 = 目前 - 標準
-#                       例：標準 25%、目前 30% → 差距 +5 個百分點
+#                       例：標準 25、目前 30 → 差距 +5（多了 5 個百分點）
 #
-# 判定：
-#   差距 >  HIGH_THRESHOLD   → 過高
-#   差距 < -LOW_THRESHOLD    → 過低
-#   其他（含剛好等於門檻）    → 正常
+#   差距 >  HIGH_THRESHOLD → 過高
+#   差距 < -LOW_THRESHOLD  → 過低
+#   其他（含剛好等於門檻）  → 正常
 # =====================================================================
 COMPARE_MODE = "relative"
-HIGH_THRESHOLD = 0.20
-LOW_THRESHOLD = 0.20
+HIGH_THRESHOLD = 20
+LOW_THRESHOLD = 20
+
+# 分類名稱（想改顯示文字就改這裡）
+NORMAL_LABEL = "正常"
+HIGH_LABEL = "Sampling rate 過高"
+LOW_LABEL = "Sampling rate 過低"
+
+
+# =====================================================================
+# 步驟 4：另外三種類別（特殊規則）
+#
+# 在步驟 3 算完「初步分類」之後才檢查，所以 s 裡除了 4 個欄位，還多了：
+#   s["標準抽樣率"]、s["差距"]、s["初步分類"]
+#
+# 由上往下檢查，第一條符合的規則「取代」初步分類；都不符合就維持初步分類。
+# 不屬於任何製程類別（未分類）的站點不會進到這一步。
+#
+# ⚠ 下面三條是隨便寫的示範，請換成 SOP 的三種類別與條件
+# =====================================================================
+SPECIAL_RULES = [
+    SpecialRule(
+        label="示範類別1",
+        when=lambda s: s["min_cpk"] < 1.0,
+        reason="Min Cpk {min_cpk} < 1.0",
+    ),
+    SpecialRule(
+        label="示範類別2",
+        when=lambda s: s["spec"] == "NO_SPEC",
+        reason="SPEC = {spec}",
+    ),
+    SpecialRule(
+        label="示範類別3",
+        when=lambda s: s["抽樣率"] >= 100 and s["min_cpk"] >= 2.0,
+        reason="抽樣率 {抽樣率}% 且 Min Cpk {min_cpk} >= 2.0",
+    ),
+]

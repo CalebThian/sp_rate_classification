@@ -13,11 +13,11 @@ import os
 
 import config
 import rules
-from engine import classify, read_csv
+from engine import Settings, classify, read_csv
 
 
 def main():
-    parser = argparse.ArgumentParser(description="依 OPER_NAME 分類 sampling rate：過高 / 過低 / 正常")
+    parser = argparse.ArgumentParser(description="依 OPER_NAME 分類 sampling rate")
     parser.add_argument("--input", default=config.INPUT_CSV, help="detail CSV 路徑")
     parser.add_argument("--output", default=config.OUTPUT_CSV, help="結果 CSV 路徑")
     args = parser.parse_args()
@@ -25,12 +25,19 @@ def main():
     df, enc = read_csv(args.input, config.ENCODINGS_TO_TRY)
     print(f"讀取 {args.input}（編碼 {enc}）：{len(df)} 列，{df[config.GROUP_COLUMN].nunique()} 個 {config.GROUP_COLUMN}")
 
-    result = classify(
-        df, config.GROUP_COLUMN, rules.summarize, rules.CATEGORIES,
+    cfg = Settings(
+        columns=rules.COLUMNS,
+        categories=rules.CATEGORIES,
+        special_rules=rules.SPECIAL_RULES,
+        required_fields=rules.REQUIRED_FIELDS,
         mode=rules.COMPARE_MODE,
         high_th=rules.HIGH_THRESHOLD,
         low_th=rules.LOW_THRESHOLD,
+        normal_label=rules.NORMAL_LABEL,
+        high_label=rules.HIGH_LABEL,
+        low_label=rules.LOW_LABEL,
     )
+    result = classify(df, config.GROUP_COLUMN, cfg)
 
     out_dir = os.path.dirname(args.output)
     if out_dir:
