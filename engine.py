@@ -101,13 +101,21 @@ def _clean(df):
     return df
 
 
-def _is_missing(v):
+def is_missing(v):
+    """是否為空值。可以在 rules.py 的規則裡使用，例如 is_missing(s["min_cpk"])。
+
+    以下都算空值：CSV 儲存格空白、只有空白字元、NA、N/A、NULL、nan，
+    以及資料有問題（同站點數值不一致、缺欄位）而被設成 None 的指標。
+    """
     if v is None:
         return True
     try:
         return bool(pd.isna(v))
     except (TypeError, ValueError):
         return False
+
+
+_is_missing = is_missing
 
 
 def _to_number(v):
@@ -124,7 +132,9 @@ def _to_number(v):
 
 
 def _fmt(v):
-    """數字顯示成乾淨的樣子：25.0 → 25，12.345 → 12.35"""
+    """數字顯示成乾淨的樣子：25.0 → 25，12.345 → 12.35；空值顯示「空值」"""
+    if is_missing(v):
+        return "空值"
     if isinstance(v, float):
         return f"{v:.2f}".rstrip("0").rstrip(".")
     return str(v)

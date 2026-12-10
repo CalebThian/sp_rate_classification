@@ -17,7 +17,7 @@ rules.py — 你唯一需要修改的檔案
   修改後請把這個檔案存成 UTF-8 編碼（VS Code 預設就是）。
 """
 
-from engine import Category, SpecialRule
+from engine import Category, SpecialRule, is_missing
 
 # =====================================================================
 # 步驟 1：欄位對照
@@ -92,13 +92,22 @@ LOW_LABEL = "Sampling rate 過低"
 #   算不出來的值是 None；規則碰到 None 出錯時，視為「不符合」，繼續檢查下一條。
 #   此時 s["初步分類"] 會是 "無法判斷" 或 "未分類"。
 #
+# 檢查空值用 is_missing()：
+#   is_missing(s["min_cpk"])                                 → min_cpk 是空值
+#   not is_missing(s["min_cpk"])                             → min_cpk 有值
+#   is_missing(s["min_cpk"]) and s["spec"] == "NO_SPEC"      → 空值「而且」SPEC 是 NO_SPEC
+#   is_missing(s["min_cpk"]) or s["min_cpk"] < 1.0           → 空值「或」小於 1.0
+#   not is_missing(s["min_cpk"]) and s["min_cpk"] < 1.0      → 有值「而且」小於 1.0
+#   （空值檢查要寫在比大小的「前面」）
+# 原因文字裡的 {min_cpk} 遇到空值時會顯示成「空值」。
+#
 # ⚠ 下面三條是隨便寫的示範，請換成 SOP 的三種類別與條件
 # =====================================================================
 SPECIAL_RULES = [
     SpecialRule(
         label="示範類別1",
-        when=lambda s: s["min_cpk"] < 1.0,
-        reason="Min Cpk {min_cpk} < 1.0",
+        when=lambda s: is_missing(s["min_cpk"]) or s["min_cpk"] < 1.0,
+        reason="Min Cpk = {min_cpk}（空值或 < 1.0）",
     ),
     SpecialRule(
         label="示範類別2",

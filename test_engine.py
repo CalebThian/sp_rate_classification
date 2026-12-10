@@ -13,7 +13,7 @@ import unittest
 import pandas as pd
 
 from engine import (ERROR_LABEL, UNMATCHED_LABEL, Category, Settings,
-                    SpecialRule, classify, compare, read_csv)
+                    SpecialRule, classify, compare, is_missing, read_csv)
 
 COLS = {"抽樣率": "RATE", "min_cpk": "CPK", "spec": "SPEC", "站點類別": "TYPE"}
 
@@ -225,6 +225,39 @@ class TestSpecialRuleBeforeError(unittest.TestCase):
         out = run(df_of(("A", "ECD", 25, 1.8, "S")), cfg)
         self.assertEqual(out.loc["A", "分類"], ERROR_LABEL)
         self.assertIn("不存在的指標", out.loc["A", "原因"])
+
+
+class TestIsMissingInRules(unittest.TestCase):
+    def cfg(self):
+        return make_cfg(special=[
+            SpecialRule("Cpk空值或過低",
+                        lambda s: is_missing(s["min_cpk"]) or s["min_cpk"] < 1.0,
+                        "Min Cpk = {min_cpk}"),
+        ])
+
+    def test_blank_cell(self):
+        out = run(df_of(("A", "ECD", 25, None, "S")), self.cfg())
+        self.assertEqual(out.loc["A", "分類"], "Cpk空值或過低")
+        self.assertEqual(out.loc["A", "原因"], "Min Cpk = 空值")
+
+    def test_na_text_from_csv(self):
+        path = os.path.join(tempfile.mkdtemp(), "a.csv")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("OPER_NAME,TYPE,RATE,CPK,SPEC\nA,ECD,25,N/A,S\nB,ECD,25, ,S\nC,ECD,25,1.8,S\n")
+        df, _ = read_csv(path, ["utf-8-sig"])
+        out = run(df, self.cfg())
+        self.assertEqual(out.loc["A", "分類"], "Cpk空值或過低")   # N/A
+        self.assertEqual(out.loc["B", "分類"], "Cpk空值或過低")   # 只有空白
+        self.assertEqual(out.loc["C", "分類"], "正常")
+
+    def test_low_value(self):
+        out = run(df_of(("A", "ECD", 25, 0.5, "S")), self.cfg())
+        self.assertEqual(out.loc["A", "分類"], "Cpk空值或過低")
+
+    def test_conflicting_values_count_as_missing(self):
+        out = run(df_of(("A", "ECD", 25, 1.8, "S"), ("A", "ECD", 25, 2.0, "S")), self.cfg())
+        self.assertEqual(out.loc["A", "分類"], "Cpk空值或過低")
+        self.assertIn("多個不同值", out.loc["A", "資料問題"])
 
 
 if __name__ == "__main__":
