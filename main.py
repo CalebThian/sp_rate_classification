@@ -15,7 +15,23 @@ import sys
 
 import config
 import rules
-from engine import Settings, classify, read_csv
+from engine import RuleFormatError, Settings, classify, read_csv
+
+
+def build_settings():
+    """把 rules.py 的內容組成設定；格式寫錯會丟出 RuleFormatError。"""
+    return Settings(
+        columns=rules.COLUMNS,
+        categories=rules.CATEGORIES,
+        special_rules=rules.SPECIAL_RULES,
+        required_fields=rules.REQUIRED_FIELDS,
+        mode=rules.COMPARE_MODE,
+        high_th=rules.HIGH_THRESHOLD,
+        low_th=rules.LOW_THRESHOLD,
+        normal_label=rules.NORMAL_LABEL,
+        high_label=rules.HIGH_LABEL,
+        low_label=rules.LOW_LABEL,
+    )
 
 
 def main():
@@ -31,6 +47,13 @@ def main():
                         help="強制使用的編碼，例如 utf-8-sig、cp950、big5、gb18030（預設自動判斷）")
     args = parser.parse_args()
 
+    # 先檢查 rules.py 格式，寫錯就直接告訴你是哪一條
+    try:
+        cfg = build_settings()
+    except RuleFormatError as e:
+        print(f"[錯誤] rules.py 寫法有誤，請修正後再執行：\n{e}")
+        sys.exit(1)
+
     encodings = [args.encoding] if args.encoding else config.ENCODINGS_TO_TRY
     df, enc = read_csv(args.input, encodings)
 
@@ -41,18 +64,6 @@ def main():
         print(f"第一列：{df.iloc[0].to_dict()}")
     print("→ 如果上面的中文是亂碼，請加上 --encoding 指定其他編碼再跑一次\n")
 
-    cfg = Settings(
-        columns=rules.COLUMNS,
-        categories=rules.CATEGORIES,
-        special_rules=rules.SPECIAL_RULES,
-        required_fields=rules.REQUIRED_FIELDS,
-        mode=rules.COMPARE_MODE,
-        high_th=rules.HIGH_THRESHOLD,
-        low_th=rules.LOW_THRESHOLD,
-        normal_label=rules.NORMAL_LABEL,
-        high_label=rules.HIGH_LABEL,
-        low_label=rules.LOW_LABEL,
-    )
     result = classify(df, config.GROUP_COLUMN, cfg)
 
     out_dir = os.path.dirname(args.output)

@@ -13,7 +13,8 @@ import unittest
 import pandas as pd
 
 from engine import (ERROR_LABEL, UNMATCHED_LABEL, Category, Settings,
-                    SpecialRule, classify, compare, is_missing, read_csv)
+                    SpecialRule, classify, compare, is_missing, read_csv,
+                    RuleFormatError)
 
 COLS = {"抽樣率": "RATE", "min_cpk": "CPK", "spec": "SPEC", "站點類別": "TYPE"}
 
@@ -258,6 +259,25 @@ class TestIsMissingInRules(unittest.TestCase):
         out = run(df_of(("A", "ECD", 25, 1.8, "S"), ("A", "ECD", 25, 2.0, "S")), self.cfg())
         self.assertEqual(out.loc["A", "分類"], "Cpk空值或過低")
         self.assertIn("多個不同值", out.loc["A", "資料問題"])
+
+
+class TestRuleFormatCheck(unittest.TestCase):
+    def test_string_in_special_rules(self):
+        with self.assertRaises(RuleFormatError) as cm:
+            make_cfg(special=[SpecialRule("A", lambda s: True), "SPEC = {spec}"])
+        self.assertIn("第 2 個", str(cm.exception))
+
+    def test_when_not_callable(self):
+        with self.assertRaises(RuleFormatError):
+            make_cfg(special=[SpecialRule("A", "s['spec'] == 'X'")])
+
+    def test_bad_category(self):
+        with self.assertRaises(RuleFormatError):
+            make_cfg(cats=[("ECD", 25)])
+
+    def test_real_rules_file_is_valid(self):
+        import main
+        main.build_settings()  # rules.py 格式正確時不會出錯
 
 
 if __name__ == "__main__":

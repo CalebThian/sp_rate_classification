@@ -56,6 +56,35 @@ class Settings:
     high_label: str = "Sampling rate 過高"
     low_label: str = "Sampling rate 過低"
 
+    def __post_init__(self):
+        """一開始就檢查 rules.py 的格式，寫錯時直接指出是哪一條，而不是每個站點都出錯。"""
+        _check_list("CATEGORIES", self.categories, Category,
+                    'Category("名稱", lambda s: 條件, standard_rate=25)')
+        _check_list("SPECIAL_RULES", self.special_rules, SpecialRule,
+                    'SpecialRule(label="類別", when=lambda s: 條件, reason="說明")')
+
+
+class RuleFormatError(ValueError):
+    pass
+
+
+def _check_list(list_name, items, cls, example):
+    if not isinstance(items, (list, tuple)):
+        raise RuleFormatError(f"rules.py 的 {list_name} 必須是清單 [ ... ]，目前是 {type(items).__name__}")
+    for i, item in enumerate(items, start=1):
+        if not isinstance(item, cls):
+            raise RuleFormatError(
+                f"rules.py 的 {list_name} 第 {i} 個項目格式錯誤：\n"
+                f"  目前是 {type(item).__name__}：{item!r}\n"
+                f"  應該是 {example}\n"
+                f"  常見原因：括號 ) 提早關閉、少寫 label= / when= / reason=、或多了一段文字。"
+            )
+        if not callable(item.when):
+            raise RuleFormatError(
+                f"rules.py 的 {list_name} 第 {i} 個項目的 when 不是條件：{item.when!r}\n"
+                f"  應該寫成 when=lambda s: 條件"
+            )
+
 
 def read_csv(path, encodings):
     """讀 CSV，回傳 (DataFrame, 實際使用的編碼)。
