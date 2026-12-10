@@ -9,6 +9,7 @@ engine.py — 分類引擎（一般情況不需要修改）
   2. 比對 CATEGORIES        → 製程類別 + 標準抽樣率
   3. 目前抽樣率 vs 標準      → 正常 / 過高 / 過低（初步分類）
   4. 比對 SPECIAL_RULES     → 符合時覆蓋初步分類
+     （特殊規則優先：符合時，即使資料有缺漏也不會被判成「無法判斷」）
 任何一組出錯都不會讓程式停掉，而是標記為「無法判斷」並寫出原因。
 """
 
@@ -130,20 +131,26 @@ def _fmt(v):
 
 
 def extract(group, columns):
-    """從同一個 OPER_NAME 的資料取出指標。同站點若有多個不同值，視為資料有問題。"""
-    columns = {k: _normalize_text(c) for k, c in columns.items()}
-    missing_cols = [c for c in columns.values() if c not in group.columns]
-    if missing_cols:
-        raise KeyError(f"CSV 裡找不到欄位：{missing_cols}")
+    """從同一個 OPER_NAME 的資料取出指標，回傳 (指標, 資料問題清單)。
 
-    s = {}
+    有問題的欄位（CSV 沒有這欄、同站點出現多個不同值）會設成 None 並記錄問題，
+    但不會馬上判為「無法判斷」，因為特殊規則可能仍然判斷得出來。
+    """
+    columns = {k: _normalize_text(c) for k, c in columns.items()}
+    s, problems = {}, []
     for key, col in columns.items():
+        if col not in group.columns:
+            s[key] = None
+            problems.append(f"CSV 裡找不到欄位 {col}")
+            continue
         # 先轉成數字再比較，"25" 和 "25.0" 視為同一個值
         values = pd.unique(group[col].dropna().map(_to_number))
         if len(values) > 1:
-            raise ValueError(f"同一站點的 {col} 有多個不同值：{list(values)[:5]}")
-        s[key] = _to_number(values[0]) if len(values) == 1 else None
-    return s
+            s[key] = None
+            problems.append(f"同一站點的 {col} 有多個不同值：{list(values)[:5]}")
+        else:
+            s[key] = _to_number(values[0]) if len(values) == 1 else None
+    return s, problems
 
 
 def compare(current, standard, mode, high_th, low_th):
@@ -166,50 +173,90 @@ def compare(current, standard, mode, high_th, low_th):
     return "normal", gap
 
 
-def classify_one(s, cfg: Settings):
-    """對一個站點的指標做分類，回傳要寫進結果的欄位。"""
-    missing = [k for k in cfg.required_fields if _is_missing(s.get(k))]
-    if missing:
-        return {"分類": ERROR_LABEL, "原因": f"指標有空值：{missing}"}
-    if not isinstance(s.get(RATE_KEY), float):
-        return {"分類": ERROR_LABEL, "原因": f"抽樣率不是數字：{s.get(RATE_KEY)!r}"}
+def _standard_compare(s, cfg: Settings):
+    """步驟 2 + 3：製程類別與門檻比較。
 
-    # 步驟 2：製程類別
-    cat = next((c for c in cfg.categories if c.when(s)), None)
+    回傳 (初步分類, 結果欄位, 比較說明, 資料問題清單)。
+    資料有問題時初步分類是「無法判斷」；沒有對應類別時是「未分類」。
+    """
+    problems = [f"指標有空值：{k}" for k in cfg.required_fields if _is_missing(s.get(k))]
+    rate = s.get(RATE_KEY)
+    if not _is_missing(rate) and not isinstance(rate, float):
+        problems.append(f"抽樣率不是數字：{rate!r}")
+    if problems:
+        return ERROR_LABEL, {}, "", problems
+
+    try:
+        cat = next((c for c in cfg.categories if c.when(s)), None)
+    except Exception as e:
+        return ERROR_LABEL, {}, "", [f"製程類別判斷出錯：{type(e).__name__}: {e}"]
     if cat is None:
-        return {"分類": UNMATCHED_LABEL, "原因": "不屬於任何製程類別"}
+        return UNMATCHED_LABEL, {}, "不屬於任何製程類別", []
 
-    # 步驟 3：門檻比較
     h = cat.high_threshold if cat.high_threshold is not None else cfg.high_th
     l = cat.low_threshold if cat.low_threshold is not None else cfg.low_th
-    result, gap = compare(s[RATE_KEY], cat.standard_rate, cfg.mode, h, l)
-    first_label = {"high": cfg.high_label, "low": cfg.low_label, "normal": cfg.normal_label}[result]
+    try:
+        result, gap = compare(rate, cat.standard_rate, cfg.mode, h, l)
+    except ValueError as e:
+        return ERROR_LABEL, {"製程類別": cat.name, "標準抽樣率": cat.standard_rate}, "", [str(e)]
 
+    label = {"high": cfg.high_label, "low": cfg.low_label, "normal": cfg.normal_label}[result]
     unit = "%" if cfg.mode == "relative" else " 個百分點"
-    compare_reason = (f"目前 {_fmt(s[RATE_KEY])}% vs 標準 {_fmt(cat.standard_rate)}%，"
-                      f"差距 {gap:+g}{unit}（門檻 +{_fmt(h)} / -{_fmt(l)}）")
+    reason = (f"目前 {_fmt(rate)}% vs 標準 {_fmt(cat.standard_rate)}%，"
+              f"差距 {gap:+g}{unit}（門檻 +{_fmt(h)} / -{_fmt(l)}）")
+    fields = {"製程類別": cat.name, "標準抽樣率": cat.standard_rate, "差距": gap}
+    return label, fields, reason, []
 
-    out = {
-        "製程類別": cat.name,
-        "標準抽樣率": cat.standard_rate,
-        "差距": gap,
-        "初步分類": first_label,
-        "分類": first_label,
-        "原因": compare_reason,
-    }
 
-    # 步驟 4：特殊規則（可看到步驟 3 的結果）
-    s2 = dict(s, 標準抽樣率=cat.standard_rate, 差距=gap, 初步分類=first_label)
+def classify_one(s, cfg: Settings, problems=()):
+    """對一個站點做分類，回傳要寫進結果的欄位。
+
+    順序：
+      1. 先做標準比較，得到「初步分類」（可能是 正常/過高/過低/未分類/無法判斷）
+      2. 檢查特殊規則：只要有一條符合，就採用它 ——
+         即使資料有缺漏、或不屬於任何製程類別，也不會被判成「無法判斷」/「未分類」
+      3. 都不符合：資料有問題 → 無法判斷；否則維持初步分類
+    """
+    problems = list(problems)
+    first_label, fields, compare_reason, more = _standard_compare(s, cfg)
+    problems += more
+    if problems:
+        first_label = ERROR_LABEL
+
+    # 特殊規則看得到 4 個欄位 + 比較結果（算不出來的值是 None）
+    s2 = dict(s, 標準抽樣率=fields.get("標準抽樣率"), 差距=fields.get("差距"), 初步分類=first_label)
+    complete = first_label not in (ERROR_LABEL, UNMATCHED_LABEL)
+    rule_errors = []
     for rule in cfg.special_rules:
-        if rule.when(s2):
+        try:
+            matched = rule.when(s2)
+        except KeyError as e:
+            # 用了不存在的指標名稱 → 規則本身寫錯，一定要讓人看到
+            rule_errors.append(f"特殊規則「{rule.label}」用了不存在的指標 {e}")
+            continue
+        except Exception as e:
+            # 資料缺漏時（例如 None < 1.0）出錯是正常的，視為「不符合」
+            if complete:
+                rule_errors.append(f"特殊規則「{rule.label}」出錯：{type(e).__name__}: {e}")
+            continue
+        if matched:
             try:
                 reason = rule.reason.format(**{k: _fmt(v) for k, v in s2.items()})
             except (KeyError, ValueError, IndexError):
                 reason = rule.reason
-            out["分類"] = rule.label
-            out["原因"] = f"{reason}（比較結果：{compare_reason}）"
-            break
-    return out
+            if compare_reason:
+                reason += f"（比較結果：{compare_reason}）"
+            out = dict(fields, 初步分類=first_label, 分類=rule.label, 原因=reason)
+            if problems:
+                out["資料問題"] = "；".join(problems)
+            return out
+
+    if rule_errors:
+        problems += rule_errors
+    if problems:
+        return dict(fields, 初步分類=first_label, 分類=ERROR_LABEL,
+                    原因="；".join(problems), 資料問題="；".join(problems))
+    return dict(fields, 初步分類=first_label, 分類=first_label, 原因=compare_reason)
 
 
 def classify(df, group_column, cfg: Settings):
@@ -224,14 +271,14 @@ def classify(df, group_column, cfg: Settings):
     for name, group in df.groupby(group_column, sort=True):
         row = {group_column: name}
         try:
-            s = extract(group, cfg.columns)
+            s, problems = extract(group, cfg.columns)
             row.update(s)
-            row.update(classify_one(s, cfg))
+            row.update(classify_one(s, cfg, problems))
         except Exception as e:  # 一組出錯不影響其他組
             row.update({"分類": ERROR_LABEL, "原因": f"{type(e).__name__}: {e}"})
         results.append(row)
 
-    front = [group_column, "分類", "初步分類", "製程類別", RATE_KEY, "標準抽樣率", "差距", "原因"]
+    front = [group_column, "分類", "初步分類", "製程類別", RATE_KEY, "標準抽樣率", "差距", "原因", "資料問題"]
     out = pd.DataFrame(results)
     cols = [c for c in front if c in out.columns] + [c for c in out.columns if c not in front]
     return out[cols]

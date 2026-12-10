@@ -179,5 +179,53 @@ class TestReadChinese(unittest.TestCase):
             self.assertTrue(f.read().startswith(b"\xef\xbb\xbf"))  # 有 BOM，Excel 才認得 UTF-8
 
 
+class TestSpecialRuleBeforeError(unittest.TestCase):
+    """特殊規則優先：符合時不判成「無法判斷」或「未分類」"""
+
+    def cfg(self):
+        return make_cfg(special=[
+            SpecialRule("無規格類", lambda s: s["spec"] == "NO_SPEC", "spec={spec}"),
+            SpecialRule("低Cpk類", lambda s: s["min_cpk"] < 1.0, "cpk={min_cpk}"),
+        ])
+
+    def test_missing_value_but_special_matches(self):
+        out = run(df_of(("A", "ECD", None, None, "NO_SPEC")), self.cfg())
+        self.assertEqual(out.loc["A", "分類"], "無規格類")
+        self.assertEqual(out.loc["A", "初步分類"], ERROR_LABEL)
+        self.assertIn("指標有空值", out.loc["A", "資料問題"])
+
+    def test_later_rule_matches_when_earlier_errors_on_none(self):
+        # 第一條比較 spec（None == "NO_SPEC" → False），第二條 cpk 0.8 → 符合
+        out = run(df_of(("A", "ECD", 25, 0.8, None)), self.cfg())
+        self.assertEqual(out.loc["A", "分類"], "低Cpk類")
+
+    def test_none_comparison_does_not_crash(self):
+        # cpk 是空值：None < 1.0 會出錯，但只視為不符合；最後因資料缺漏判為無法判斷
+        out = run(df_of(("A", "ECD", 25, None, "S")), self.cfg())
+        self.assertEqual(out.loc["A", "分類"], ERROR_LABEL)
+        self.assertIn("min_cpk", out.loc["A", "原因"])
+
+    def test_conflicting_values_but_special_matches(self):
+        out = run(df_of(("A", "ECD", 25, 0.8, "S"), ("A", "ECD", 50, 0.8, "S")), self.cfg())
+        self.assertEqual(out.loc["A", "分類"], "低Cpk類")
+        self.assertIn("多個不同值", out.loc["A", "資料問題"])
+
+    def test_missing_column_but_special_matches(self):
+        df = pd.DataFrame({"OPER_NAME": ["A"], "TYPE": ["ECD"], "RATE": [25], "CPK": [0.5]})  # 沒有 SPEC 欄
+        out = run(df, self.cfg())
+        self.assertEqual(out.loc["A", "分類"], "低Cpk類")
+
+    def test_unmatched_category_but_special_matches(self):
+        out = run(df_of(("A", "THK", 25, 1.8, "NO_SPEC")), self.cfg())
+        self.assertEqual(out.loc["A", "分類"], "無規格類")
+        self.assertEqual(out.loc["A", "初步分類"], UNMATCHED_LABEL)
+
+    def test_rule_typo_is_reported(self):
+        cfg = make_cfg(special=[SpecialRule("打錯字", lambda s: s["mincpk"] < 1.0)])
+        out = run(df_of(("A", "ECD", 25, 1.8, "S")), cfg)
+        self.assertEqual(out.loc["A", "分類"], ERROR_LABEL)
+        self.assertIn("不存在的指標", out.loc["A", "原因"])
+
+
 if __name__ == "__main__":
     unittest.main()
