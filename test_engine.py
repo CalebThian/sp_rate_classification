@@ -6,12 +6,14 @@ test_engine.py — 自動測試引擎是否正常
 這些測試用自己定義的小設定，不依賴 rules.py，所以你改 rules.py 不會讓測試壞掉。
 """
 
+import os
+import tempfile
 import unittest
 
 import pandas as pd
 
 from engine import (ERROR_LABEL, UNMATCHED_LABEL, Category, Settings,
-                    SpecialRule, classify, compare)
+                    SpecialRule, classify, compare, read_csv)
 
 COLS = {"抽樣率": "RATE", "min_cpk": "CPK", "spec": "SPEC", "站點類別": "TYPE"}
 
@@ -110,6 +112,71 @@ class TestClassify(unittest.TestCase):
     def test_missing_column(self):
         out = run(pd.DataFrame({"OPER_NAME": ["A"], "RATE": [25]}), make_cfg())
         self.assertEqual(out.loc["A", "分類"], ERROR_LABEL)
+
+
+ENCODINGS = ["utf-8-sig", "cp950", "big5hkscs", "gb18030"]
+CHINESE_CSV = "站點名稱,站點類別,抽樣率,最小Cpk,規格\n蝕刻站_01,蝕刻,25,1.8,內部規格\n黃光站_02,黃光,５０％,1.2,外部規格\n"
+
+
+class TestReadChinese(unittest.TestCase):
+    def write(self, text, encoding, name="中文檔名.csv"):
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, name)
+        with open(path, "w", encoding=encoding, newline="") as f:
+            f.write(text)
+        return path
+
+    def check(self, df):
+        self.assertEqual(list(df.columns), ["站點名稱", "站點類別", "抽樣率", "最小Cpk", "規格"])
+        self.assertEqual(df.loc[0, "站點名稱"], "蝕刻站_01")
+        self.assertEqual(df.loc[1, "規格"], "外部規格")
+        self.assertEqual(df.loc[1, "抽樣率"], "50%")  # 全形 ５０％ 轉成半形
+
+    def test_utf8_bom(self):
+        df, enc = read_csv(self.write(CHINESE_CSV, "utf-8-sig"), ENCODINGS)
+        self.check(df)
+
+    def test_utf8_no_bom(self):
+        df, enc = read_csv(self.write(CHINESE_CSV, "utf-8"), ENCODINGS)
+        self.check(df)
+        self.assertEqual(enc, "utf-8-sig")
+
+    def test_big5(self):
+        df, enc = read_csv(self.write(CHINESE_CSV, "cp950"), ENCODINGS)
+        self.check(df)
+        self.assertEqual(enc, "cp950")
+
+    def test_utf16_tab(self):
+        df, enc = read_csv(self.write(CHINESE_CSV.replace(",", "\t"), "utf-16"), ENCODINGS)
+        self.check(df)
+        self.assertEqual(enc, "utf-16")
+
+    def test_forced_encoding(self):
+        df, enc = read_csv(self.write(CHINESE_CSV, "gb18030"), ["gb18030"])
+        self.check(df)
+
+    def test_classify_with_chinese_columns(self):
+        df, _ = read_csv(self.write(CHINESE_CSV, "cp950"), ENCODINGS)
+        cfg = Settings(
+            columns={"抽樣率": "抽樣率", "min_cpk": "最小Cpk", "spec": "規格", "站點類別": "站點類別"},
+            categories=[Category("蝕刻", lambda s: s["站點類別"] == "蝕刻", standard_rate=25),
+                        Category("黃光", lambda s: s["站點類別"] == "黃光", standard_rate=25)],
+            special_rules=[SpecialRule("外部規格類", lambda s: s["spec"] == "外部規格" and s["初步分類"] == "過高")],
+            required_fields=["抽樣率", "min_cpk", "spec", "站點類別"],
+            normal_label="正常", high_label="過高", low_label="過低",
+        )
+        out = classify(df, "站點名稱", cfg).set_index("站點名稱")
+        self.assertEqual(out.loc["蝕刻站_01", "分類"], "正常")
+        self.assertEqual(out.loc["黃光站_02", "分類"], "外部規格類")
+        self.assertEqual(out.loc["黃光站_02", "抽樣率"], 50.0)
+
+    def test_output_readable_in_excel(self):
+        df = pd.DataFrame({"分類": ["過高"]})
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, "結果.csv")
+        df.to_csv(path, index=False, encoding="utf-8-sig")
+        with open(path, "rb") as f:
+            self.assertTrue(f.read().startswith(b"\xef\xbb\xbf"))  # 有 BOM，Excel 才認得 UTF-8
 
 
 if __name__ == "__main__":

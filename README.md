@@ -39,6 +39,21 @@ python main.py --input 你的檔案.csv --output output/result.csv   # 用真實
 python -m unittest -v                 # 確認引擎正常
 ```
 
+## 中文支援
+
+- **CSV 編碼自動判斷**：依序嘗試 `utf-8-sig` → `cp950` → `big5hkscs` → `gb18030`；Excel「Unicode 文字」（UTF-16、Tab 分隔）也會自動辨識。
+- **欄位名稱、內容、檔名都可以是中文**，`rules.py` 的 `COLUMNS` 右邊直接填中文欄位名稱即可。
+- **全形自動轉半形**：`ＥＣＤ` → `ECD`、`５０％` → `50%`，前後空白（含全形空白）會去掉。
+- **輸出用 `utf-8-sig`**，Excel 直接打開不會亂碼。
+- 每次執行會先印出**欄位名稱和第一列**，請確認中文正常。若是亂碼（常見於簡體中文檔被誤判為 Big5），加上 `--encoding`：
+
+```bash
+python main.py --input 檔案.csv --encoding gb18030   # 簡體中文
+python main.py --input 檔案.csv --encoding cp950     # 繁體中文 Big5
+```
+
+- 編輯 `rules.py` 後請**存成 UTF-8**（VS Code 預設即是）。若存成 Big5，執行時會出現 `SyntaxError: Non-UTF-8 code`。
+
 ## 在公司電腦上要做的事
 
 1. `COLUMNS`：右邊換成真實 CSV 的欄位名稱。

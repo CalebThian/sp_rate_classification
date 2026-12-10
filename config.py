@@ -17,7 +17,8 @@ GROUP_COLUMN = "OPER_NAME"
 
 # 讀 CSV 時依序嘗試的編碼。
 # 公司系統匯出的檔案常見 utf-8（含 BOM）或 Big5 / cp950（繁體中文 Windows）。
-ENCODINGS_TO_TRY = ["utf-8-sig", "cp950", "big5"]
+# 如果讀出來是亂碼，可以在執行時加上 --encoding 強制指定，例如 --encoding cp950
+ENCODINGS_TO_TRY = ["utf-8-sig", "cp950", "big5hkscs", "gb18030"]
 
 # 輸出用 utf-8-sig，Excel 直接打開時中文才不會變亂碼
 OUTPUT_ENCODING = "utf-8-sig"

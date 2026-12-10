@@ -13,6 +13,7 @@ engine.py — 分類引擎（一般情況不需要修改）
 """
 
 import numbers
+import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
 
@@ -56,14 +57,47 @@ class Settings:
 
 
 def read_csv(path, encodings):
-    """依序嘗試不同編碼讀檔，回傳 (DataFrame, 實際使用的編碼)。"""
-    last_error = None
+    """讀 CSV，回傳 (DataFrame, 實際使用的編碼)。
+
+    中文 CSV 常見的編碼：
+      utf-8-sig : Excel「CSV UTF-8」、多數新系統
+      cp950/big5: 繁體中文 Windows、舊系統
+      gb18030   : 簡體中文
+      utf-16    : Excel「Unicode 文字」（自動偵測）
+    """
+    # Excel「Unicode 文字」匯出的是 UTF-16（開頭有 BOM），而且通常用 Tab 分隔
+    with open(path, "rb") as f:
+        head = f.read(4)
+    if head.startswith((b"\xff\xfe", b"\xfe\xff")):
+        df = pd.read_csv(path, encoding="utf-16", sep=None, engine="python", dtype=str)
+        return _clean(df), "utf-16"
+
+    errors = []
     for enc in encodings:
         try:
-            return pd.read_csv(path, encoding=enc), enc
-        except UnicodeDecodeError as e:
-            last_error = e
-    raise ValueError(f"無法用這些編碼讀取 {path}：{encodings}。最後的錯誤：{last_error}")
+            # dtype=str：全部先當文字讀，避免站點代碼的開頭 0 被吃掉；數字稍後再轉
+            df = pd.read_csv(path, encoding=enc, dtype=str)
+            return _clean(df), enc
+        except (UnicodeDecodeError, UnicodeError) as e:
+            errors.append(f"{enc}: {e}")
+    raise ValueError(
+        f"無法讀取 {path}，試過的編碼都失敗：\n  " + "\n  ".join(errors) +
+        "\n請用 --encoding 指定正確的編碼，或在 Excel 另存為「CSV UTF-8」。"
+    )
+
+
+def _normalize_text(v):
+    """統一文字：全形轉半形（ＥＣＤ→ECD、２５％→25%）、去掉前後空白（含全形空白）"""
+    return unicodedata.normalize("NFKC", v).strip()
+
+
+def _clean(df):
+    """整理讀進來的表格：欄位名稱與文字內容都做統一處理。"""
+    df.columns = [_normalize_text(str(c)).lstrip("﻿") for c in df.columns]
+    for col in df.columns:
+        df[col] = df[col].map(lambda v: _normalize_text(v) if isinstance(v, str) else v)
+        df[col] = df[col].replace("", np.nan)
+    return df
 
 
 def _is_missing(v):
@@ -97,13 +131,15 @@ def _fmt(v):
 
 def extract(group, columns):
     """從同一個 OPER_NAME 的資料取出指標。同站點若有多個不同值，視為資料有問題。"""
+    columns = {k: _normalize_text(c) for k, c in columns.items()}
     missing_cols = [c for c in columns.values() if c not in group.columns]
     if missing_cols:
         raise KeyError(f"CSV 裡找不到欄位：{missing_cols}")
 
     s = {}
     for key, col in columns.items():
-        values = group[col].dropna().unique()
+        # 先轉成數字再比較，"25" 和 "25.0" 視為同一個值
+        values = pd.unique(group[col].dropna().map(_to_number))
         if len(values) > 1:
             raise ValueError(f"同一站點的 {col} 有多個不同值：{list(values)[:5]}")
         s[key] = _to_number(values[0]) if len(values) == 1 else None
@@ -178,6 +214,7 @@ def classify_one(s, cfg: Settings):
 
 def classify(df, group_column, cfg: Settings):
     """對每個 group_column 的值做分類，回傳結果 DataFrame。"""
+    group_column = _normalize_text(group_column)
     if group_column not in df.columns:
         raise KeyError(f"CSV 裡找不到欄位 '{group_column}'。實際欄位有：{list(df.columns)}")
     if RATE_KEY not in cfg.columns:

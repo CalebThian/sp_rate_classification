@@ -4,12 +4,14 @@ main.py — 執行入口
 
 用法：
     python main.py                                   # 使用 config.py 裡的路徑
-    python main.py --input 你的檔案.csv               # 指定輸入檔
+    python main.py --input 你的檔案.csv               # 指定輸入檔（檔名可以有中文）
     python main.py --input a.csv --output 結果.csv    # 同時指定輸出檔
+    python main.py --input a.csv --encoding cp950    # 讀出來是亂碼時，強制指定編碼
 """
 
 import argparse
 import os
+import sys
 
 import config
 import rules
@@ -17,13 +19,27 @@ from engine import Settings, classify, read_csv
 
 
 def main():
+    # Windows 命令列有時無法顯示部分字元，遇到時用 ? 代替，避免程式當掉
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+
     parser = argparse.ArgumentParser(description="依 OPER_NAME 分類 sampling rate")
     parser.add_argument("--input", default=config.INPUT_CSV, help="detail CSV 路徑")
     parser.add_argument("--output", default=config.OUTPUT_CSV, help="結果 CSV 路徑")
+    parser.add_argument("--encoding", default=None,
+                        help="強制使用的編碼，例如 utf-8-sig、cp950、big5、gb18030（預設自動判斷）")
     args = parser.parse_args()
 
-    df, enc = read_csv(args.input, config.ENCODINGS_TO_TRY)
-    print(f"讀取 {args.input}（編碼 {enc}）：{len(df)} 列，{df[config.GROUP_COLUMN].nunique()} 個 {config.GROUP_COLUMN}")
+    encodings = [args.encoding] if args.encoding else config.ENCODINGS_TO_TRY
+    df, enc = read_csv(args.input, encodings)
+
+    # 印出欄位名稱和第一列，讓你確認中文沒有變成亂碼
+    print(f"讀取 {args.input}（編碼 {enc}）：{len(df)} 列")
+    print(f"欄位：{list(df.columns)}")
+    if len(df):
+        print(f"第一列：{df.iloc[0].to_dict()}")
+    print("→ 如果上面的中文是亂碼，請加上 --encoding 指定其他編碼再跑一次\n")
 
     cfg = Settings(
         columns=rules.COLUMNS,
@@ -44,7 +60,7 @@ def main():
         os.makedirs(out_dir, exist_ok=True)
     result.to_csv(args.output, index=False, encoding=config.OUTPUT_ENCODING)
 
-    print("\n分類統計：")
+    print(f"共 {len(result)} 個 {config.GROUP_COLUMN}，分類統計：")
     print(result["分類"].value_counts().to_string())
     print(f"\n結果已存到 {args.output}")
 
