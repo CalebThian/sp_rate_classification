@@ -9,8 +9,10 @@ config.py — 基本設定
 # 輸入的 detail CSV 路徑（可以在執行時用 --input 覆蓋）
 INPUT_CSV = "examples/fake_detail.csv"
 
-# 輸出結果的 CSV 路徑（可以在執行時用 --output 覆蓋）
-OUTPUT_CSV = "output/classification_result.csv"
+# 輸出結果的路徑（可以在執行時用 --output 覆蓋）
+# .xlsx：原檔案的所有欄位 + 「分類」「原因」兩欄，另有「站點彙總」工作表
+# .csv ：只有原檔案的所有欄位 + 「分類」「原因」兩欄
+OUTPUT_PATH = "output/classification_result.xlsx"
 
 # 用哪一欄來分組：每個不同的值會得到一個分類結果
 GROUP_COLUMN = "OPER_NAME"

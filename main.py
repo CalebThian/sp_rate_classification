@@ -5,7 +5,7 @@ main.py — 執行入口
 用法：
     python main.py                                   # 使用 config.py 裡的路徑
     python main.py --input 你的檔案.csv               # 指定輸入檔（檔名可以有中文）
-    python main.py --input a.csv --output 結果.csv    # 同時指定輸出檔
+    python main.py --input a.csv --output 結果.xlsx   # 同時指定輸出檔（.xlsx 或 .csv）
     python main.py --input a.csv --encoding cp950    # 讀出來是亂碼時，強制指定編碼
 """
 
@@ -15,7 +15,8 @@ import sys
 
 import config
 import rules
-from engine import RuleFormatError, Settings, classify, read_csv
+from engine import RuleFormatError, Settings, classify, clean_raw, read_csv_raw
+from excel_output import build_output, write_excel
 
 
 def build_settings():
@@ -42,7 +43,8 @@ def main():
 
     parser = argparse.ArgumentParser(description="依 OPER_NAME 分類 sampling rate")
     parser.add_argument("--input", default=config.INPUT_CSV, help="detail CSV 路徑")
-    parser.add_argument("--output", default=config.OUTPUT_CSV, help="結果 CSV 路徑")
+    parser.add_argument("--output", default=config.OUTPUT_PATH,
+                        help="結果檔路徑：.xlsx（預設）或 .csv")
     parser.add_argument("--encoding", default=None,
                         help="強制使用的編碼，例如 utf-8-sig、cp950、big5、gb18030（預設自動判斷）")
     args = parser.parse_args()
@@ -55,7 +57,8 @@ def main():
         sys.exit(1)
 
     encodings = [args.encoding] if args.encoding else config.ENCODINGS_TO_TRY
-    df, enc = read_csv(args.input, encodings)
+    raw, enc = read_csv_raw(args.input, encodings)   # 原封不動，用來輸出
+    df = clean_raw(raw)                               # 整理過，用來分類
 
     # 印出欄位名稱和第一列，讓你確認中文沒有變成亂碼
     print(f"讀取 {args.input}（編碼 {enc}）：{len(df)} 列")
@@ -65,11 +68,19 @@ def main():
     print("→ 如果上面的中文是亂碼，請加上 --encoding 指定其他編碼再跑一次\n")
 
     result = classify(df, config.GROUP_COLUMN, cfg)
+    out, new_cols = build_output(raw, result, config.GROUP_COLUMN)
 
     out_dir = os.path.dirname(args.output)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
-    result.to_csv(args.output, index=False, encoding=config.OUTPUT_ENCODING)
+    try:
+        if args.output.lower().endswith(".csv"):
+            out.to_csv(args.output, index=False, encoding=config.OUTPUT_ENCODING)
+        else:
+            write_excel(args.output, out, new_cols, result)
+    except PermissionError:
+        print(f"[錯誤] 無法寫入 {args.output}：檔案可能正在 Excel 裡開著，請先關閉再執行")
+        sys.exit(1)
 
     print(f"共 {len(result)} 個 {config.GROUP_COLUMN}，分類統計：")
     print(result["分類"].value_counts().to_string())

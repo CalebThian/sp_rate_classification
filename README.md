@@ -24,18 +24,19 @@
 | `config.py` | 檔案路徑、分組欄位名稱 | 視情況 |
 | `engine.py` | 分類引擎 | 不用 |
 | `main.py` | 執行入口 | 不用 |
+| `excel_output.py` | 輸出 Excel | 不用 |
 | `make_fake_data.py` | 產生假資料 | 不用 |
 | `test_engine.py` | 自動測試 | 不用 |
 
 ## 安裝與執行
 
 ```bash
-pip install -r requirements.txt      # 只需要 pandas
+pip install -r requirements.txt      # pandas + openpyxl（寫 Excel 用）
 
 python make_fake_data.py              # 產生假資料（第一次測試用）
 python main.py                        # 用假資料跑一次
 
-python main.py --input 你的檔案.csv --output output/result.csv   # 用真實資料
+python main.py --input 你的檔案.csv --output output/result.xlsx  # 用真實資料
 python -m unittest -v                 # 確認引擎正常
 ```
 
@@ -62,15 +63,25 @@ python main.py --input 檔案.csv --encoding cp950     # 繁體中文 Big5
 4. `SPECIAL_RULES`：把三條示範規則換成 SOP 的三種類別。
 5. 執行後抽幾個站點，人工對照 SOP 核對。
 
-## 輸出欄位
+## 輸出
+
+預設輸出 `output/classification_result.xlsx`：
+
+**工作表「分類結果」**：原 CSV 的每一列、每一欄都保持原樣，最後新增兩欄（淡黃色標題）：
 
 | 欄位 | 意思 |
 |---|---|
-| `分類` | 最終結果 |
-| `初步分類` | 只看門檻比較的結果（正常 / 過高 / 過低），方便看特殊規則覆蓋了什麼 |
-| `製程類別` / `標準抽樣率` / `差距` | 比較用的數值 |
+| `分類` | 最終結果；同一個 OPER_NAME 的每一列都填同樣的值 |
 | `原因` | 用數字說明為什麼 |
-| `抽樣率` / `min_cpk` / `spec` / `站點類別` | 從 CSV 取出的原始值 |
+
+- 原檔案若已有同名欄位，新欄位會自動改名為 `分類_2` 等，不會蓋掉原資料。
+- 一般數字會存成 Excel 數字；開頭是 0 的代碼（如 `007`）和超過 15 位數的編號保持文字。
+- `OPER_NAME` 空白的列，分類為 `無法判斷`。
+
+**工作表「站點彙總」**：每個 OPER_NAME 一列，含 `初步分類`、`製程類別`、`標準抽樣率`、`差距`、`資料問題`，方便核對。
+
+若 `--output` 指定 `.csv`，則只輸出「分類結果」那一張表。
+執行時 Excel 檔若正開著會無法寫入，請先關閉。
 
 特殊分類：`未分類`（不屬於任何製程類別）、`無法判斷`（欄位不存在、有空值、同一站點出現不同數值、計算出錯、特殊規則寫錯）。
 

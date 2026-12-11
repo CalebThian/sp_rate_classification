@@ -95,19 +95,37 @@ def read_csv(path, encodings):
       gb18030   : 簡體中文
       utf-16    : Excel「Unicode 文字」（自動偵測）
     """
+    raw, enc = read_csv_raw(path, encodings)
+    return clean_raw(raw), enc
+
+
+NA_TEXTS = ("NA", "N/A", "NULL", "nan", "NaN", "#N/A")
+
+
+def clean_raw(raw):
+    """把原始文字表格整理成分類用的表格：空白與 NA 類文字 → 空值，全形 → 半形。"""
+    df = raw.replace("", np.nan)
+    for na in NA_TEXTS:
+        df = df.replace(na, np.nan)
+    return _clean(df)
+
+
+def read_csv_raw(path, encodings):
+    """原封不動讀 CSV（全部當文字、空白保持空白），用來輸出「原檔案格式」的 Excel。"""
     # Excel「Unicode 文字」匯出的是 UTF-16（開頭有 BOM），而且通常用 Tab 分隔
     with open(path, "rb") as f:
         head = f.read(4)
     if head.startswith((b"\xff\xfe", b"\xfe\xff")):
-        df = pd.read_csv(path, encoding="utf-16", sep=None, engine="python", dtype=str)
-        return _clean(df), "utf-16"
+        df = pd.read_csv(path, encoding="utf-16", sep=None, engine="python",
+                         dtype=str, keep_default_na=False)
+        return df, "utf-16"
 
     errors = []
     for enc in encodings:
         try:
             # dtype=str：全部先當文字讀，避免站點代碼的開頭 0 被吃掉；數字稍後再轉
-            df = pd.read_csv(path, encoding=enc, dtype=str)
-            return _clean(df), enc
+            df = pd.read_csv(path, encoding=enc, dtype=str, keep_default_na=False)
+            return df, enc
         except (UnicodeDecodeError, UnicodeError) as e:
             errors.append(f"{enc}: {e}")
     raise ValueError(
@@ -228,6 +246,13 @@ def _standard_compare(s, cfg: Settings):
     try:
         cat = next((c for c in cfg.categories if c.when(s)), None)
     except Exception as e:
+        empty = [k for k, v in s.items() if is_missing(v)]
+        if empty and isinstance(e, TypeError):
+            # 最常見的情況：CATEGORIES 拿空值去比大小，例如 None < 1.5
+            return ERROR_LABEL, {}, "", [
+                f"無法判斷製程類別，因為 {empty} 是空值"
+                f"（CATEGORIES 的條件需要用到它；若空值要歸到某一類，請在條件裡加上 is_missing）"
+            ]
         return ERROR_LABEL, {}, "", [f"製程類別判斷出錯：{type(e).__name__}: {e}"]
     if cat is None:
         return UNMATCHED_LABEL, {}, "不屬於任何製程類別", []
