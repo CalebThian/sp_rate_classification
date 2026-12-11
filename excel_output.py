@@ -4,15 +4,15 @@ excel_output.py — 把分類結果寫回「原檔案格式」的 Excel（一般
 
 輸出的 Excel：
   工作表 1「分類結果」：原 CSV 的每一列、每一欄都保持原樣，最後新增「分類」「原因」兩欄
-                        （同一個 OPER_NAME 的每一列都會填上同樣的分類與原因）
-  工作表 2「站點彙總」：每個 OPER_NAME 一列，含製程類別、標準抽樣率、資料問題等，方便核對
+                        （同一組 OPER_NAME + key 的每一列都會填上同樣的分類與原因）
+  工作表 2「站點彙總」：每組 OPER_NAME + key 一列，含製程類別、標準抽樣率、資料問題等，方便核對
 """
 
 import re
 
 import pandas as pd
 
-from engine import ERROR_LABEL, _normalize_text
+from engine import ERROR_LABEL, as_column_list, clean_raw, group_key
 
 EXCEL_MAX_ROWS = 1_048_576
 _NUMBER = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
@@ -51,26 +51,25 @@ def _unique_name(name, existing):
     return candidate
 
 
-def build_output(raw, result, group_column, label_col="分類", reason_col="原因"):
-    """原始表格 + 每列對應的分類與原因。"""
-    group_column = _normalize_text(group_column)
-    raw_cols = {_normalize_text(str(c)).lstrip("﻿"): c for c in raw.columns}
-    if group_column not in raw_cols:
-        raise KeyError(f"原檔案找不到欄位 '{group_column}'")
+def build_output(raw, result, group_columns, label_col="分類", reason_col="原因"):
+    """原始表格 + 每列對應的分類與原因（依分組欄位的組合對應）。"""
+    group_columns = as_column_list(group_columns)
 
-    # 用與分類時相同的方式整理站點名稱（全形轉半形、去空白），才對得起來
-    keys = raw[raw_cols[group_column]].map(lambda v: _normalize_text(v) if isinstance(v, str) else v)
-    label_map = dict(zip(result[group_column].astype(str), result["分類"]))
-    reason_map = dict(zip(result[group_column].astype(str), result["原因"]))
+    # 用與分類時完全相同的整理方式（全形轉半形、去空白、NA → 空值），才對得起來
+    clean = clean_raw(raw)
+    missing_cols = [c for c in group_columns if c not in clean.columns]
+    if missing_cols:
+        raise KeyError(f"原檔案找不到分組欄位 {missing_cols}")
+
+    result_keys = [group_key(v) for v in result[group_columns].itertuples(index=False)]
+    label_map = dict(zip(result_keys, result["分類"]))
+    reason_map = dict(zip(result_keys, result["原因"]))
 
     labels, reasons = [], []
-    for k in keys:
-        if not isinstance(k, str) or k == "":
-            labels.append(ERROR_LABEL)
-            reasons.append(f"{group_column} 是空白")
-        else:
-            labels.append(label_map.get(k, ERROR_LABEL))
-            reasons.append(reason_map.get(k, "找不到這個站點的分類結果"))
+    for values in clean[group_columns].itertuples(index=False):
+        k = group_key(values)
+        labels.append(label_map.get(k, ERROR_LABEL))
+        reasons.append(reason_map.get(k, "找不到這一組的分類結果"))
 
     out = raw.copy()
     for col in out.columns:

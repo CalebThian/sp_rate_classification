@@ -280,5 +280,37 @@ class TestRuleFormatCheck(unittest.TestCase):
         main.build_settings()  # rules.py 格式正確時不會出錯
 
 
+class TestGroupByKey(unittest.TestCase):
+    """同一站點、不同 key → 各自判斷"""
+
+    def df(self):
+        return pd.DataFrame({
+            "OPER_NAME": ["A", "A", "A", "A", "B", None],
+            "KEY":       ["K1", "K1", "K2", None, "K1", "K1"],
+            "TYPE":      ["ECD"] * 6,
+            "RATE":      [25, 25, 50, 10, 25, 25],
+            "CPK":       [1.8] * 6,
+            "SPEC":      ["S"] * 6,
+        })
+
+    def test_each_key_separately(self):
+        out = classify(self.df(), ["OPER_NAME", "KEY"], make_cfg())
+        get = lambda o, k: out[(out.OPER_NAME == o) & ((out.KEY == k) if k else out.KEY.isna())].iloc[0]
+        self.assertEqual(get("A", "K1")["分類"], "正常")    # 25 vs 25
+        self.assertEqual(get("A", "K2")["分類"], "過高")    # 50 vs 25
+        self.assertEqual(get("A", None)["分類"], "過低")    # key 空白 → 自成一組
+        self.assertEqual(get("B", "K1")["分類"], "正常")
+        self.assertEqual(out[out.OPER_NAME.isna()].iloc[0]["分類"], ERROR_LABEL)  # 站點空白
+
+    def test_only_oper_name_conflicts(self):
+        out = classify(self.df(), "OPER_NAME", make_cfg()).set_index("OPER_NAME")
+        self.assertEqual(out.loc["A", "分類"], ERROR_LABEL)
+        self.assertIn("GROUP_COLUMNS", out.loc["A", "原因"])   # 提示把 key 加進分組
+
+    def test_missing_key_column(self):
+        with self.assertRaises(KeyError):
+            classify(self.df(), ["OPER_NAME", "NOT_EXIST"], make_cfg())
+
+
 if __name__ == "__main__":
     unittest.main()

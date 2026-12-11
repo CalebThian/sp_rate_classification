@@ -188,7 +188,7 @@ def _fmt(v):
 
 
 def extract(group, columns):
-    """從同一個 OPER_NAME 的資料取出指標，回傳 (指標, 資料問題清單)。
+    """從同一組（OPER_NAME，或 OPER_NAME + key）的資料取出指標，回傳 (指標, 資料問題清單)。
 
     有問題的欄位（CSV 沒有這欄、同站點出現多個不同值）會設成 None 並記錄問題，
     但不會馬上判為「無法判斷」，因為特殊規則可能仍然判斷得出來。
@@ -204,7 +204,7 @@ def extract(group, columns):
         values = pd.unique(group[col].dropna().map(_to_number))
         if len(values) > 1:
             s[key] = None
-            problems.append(f"同一站點的 {col} 有多個不同值：{list(values)[:5]}")
+            problems.append(f"同一組的 {col} 有多個不同值：{list(values)[:5]}")
         else:
             s[key] = _to_number(values[0]) if len(values) == 1 else None
     return s, problems
@@ -323,26 +323,52 @@ def classify_one(s, cfg: Settings, problems=()):
     return dict(fields, 初步分類=first_label, 分類=first_label, 原因=compare_reason)
 
 
-def classify(df, group_column, cfg: Settings):
-    """對每個 group_column 的值做分類，回傳結果 DataFrame。"""
-    group_column = _normalize_text(group_column)
-    if group_column not in df.columns:
-        raise KeyError(f"CSV 裡找不到欄位 '{group_column}'。實際欄位有：{list(df.columns)}")
+def as_column_list(group_columns):
+    """'OPER_NAME' 或 ['OPER_NAME', 'KEY'] 都轉成整理過的欄位名稱清單。"""
+    if isinstance(group_columns, str):
+        group_columns = [group_columns]
+    return [_normalize_text(c) for c in group_columns]
+
+
+def group_key(values):
+    """把一組分組欄位的值轉成比對用的 key：空值一律視為 ""。"""
+    return tuple("" if is_missing(v) else str(v) for v in values)
+
+
+def classify(df, group_columns, cfg: Settings):
+    """依分組欄位的每一種組合做分類，回傳結果 DataFrame。
+
+    group_columns 可以是一個欄位（'OPER_NAME'），
+    也可以是多個欄位（['OPER_NAME', 'KEY']）：同一站點、不同 key 會各自判斷。
+    第一個欄位（站點）空白的組合判為「無法判斷」；其他 key 欄位空白視為一個獨立的組合。
+    """
+    group_columns = as_column_list(group_columns)
+    missing_cols = [c for c in group_columns if c not in df.columns]
+    if missing_cols:
+        raise KeyError(f"CSV 裡找不到分組欄位 {missing_cols}。實際欄位有：{list(df.columns)}")
     if RATE_KEY not in cfg.columns:
         raise KeyError(f"COLUMNS 裡一定要有 '{RATE_KEY}'")
 
     results = []
-    for name, group in df.groupby(group_column, sort=True):
-        row = {group_column: name}
+    for name, group in df.groupby(group_columns, sort=True, dropna=False):
+        if not isinstance(name, tuple):
+            name = (name,)
+        row = dict(zip(group_columns, name))
+        if is_missing(name[0]):
+            row.update({"分類": ERROR_LABEL, "原因": f"{group_columns[0]} 是空白"})
+            results.append(row)
+            continue
         try:
             s, problems = extract(group, cfg.columns)
+            if any("多個不同值" in p for p in problems) and len(group_columns) == 1:
+                problems.append("若是因為其他欄位（例如 key）不同，請把該欄位加進 config.py 的 GROUP_COLUMNS")
             row.update(s)
             row.update(classify_one(s, cfg, problems))
         except Exception as e:  # 一組出錯不影響其他組
             row.update({"分類": ERROR_LABEL, "原因": f"{type(e).__name__}: {e}"})
         results.append(row)
 
-    front = [group_column, "分類", "初步分類", "製程類別", RATE_KEY, "標準抽樣率", "差距", "原因", "資料問題"]
+    front = group_columns + ["分類", "初步分類", "製程類別", RATE_KEY, "標準抽樣率", "差距", "原因", "資料問題"]
     out = pd.DataFrame(results)
     cols = [c for c in front if c in out.columns] + [c for c in out.columns if c not in front]
     return out[cols]

@@ -75,5 +75,25 @@ class TestBuildOutput(unittest.TestCase):
         self.assertEqual(ws.cell(row=2, column=2).value, "007")       # 代碼保持文字
 
 
+class TestBuildOutputWithKey(unittest.TestCase):
+    def test_rows_get_their_own_key_result(self):
+        raw = pd.DataFrame({
+            "OPER_NAME": ["A", "A", "A", "Ａ"],
+            "KEY": ["K1", "K2", "", "K2"],
+            "RATE": ["25", "50", "10", "50"],
+            "CPK": ["1.8"] * 4,
+        })
+        cfg = Settings(
+            columns={"抽樣率": "RATE", "min_cpk": "CPK"},
+            categories=[Category("X", lambda s: True, standard_rate=25)],
+            special_rules=[], required_fields=["抽樣率"],
+            normal_label="正常", high_label="過高", low_label="過低",
+        )
+        result = classify(clean_raw(raw), ["OPER_NAME", "KEY"], cfg)
+        out, cols = build_output(raw, result, ["OPER_NAME", "KEY"])
+        self.assertEqual(out[cols[0]].tolist(), ["正常", "過高", "過低", "過高"])
+        self.assertEqual(len(result), 3)  # A+K1、A+K2、A+空白（全形 Ａ 與 A 視為同一站點）
+
+
 if __name__ == "__main__":
     unittest.main()

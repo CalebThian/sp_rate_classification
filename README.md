@@ -21,7 +21,7 @@
 | 檔案 | 用途 | 需要改嗎 |
 |---|---|---|
 | `rules.py` | 欄位對照、製程類別、門檻、特殊規則 | **要**，依 SOP 改寫 |
-| `config.py` | 檔案路徑、分組欄位名稱 | 視情況 |
+| `config.py` | 檔案路徑、**分組欄位 `GROUP_COLUMNS`** | **要**，填入 key 欄位名稱 |
 | `engine.py` | 分類引擎 | 不用 |
 | `main.py` | 執行入口 | 不用 |
 | `excel_output.py` | 輸出 Excel | 不用 |
@@ -57,6 +57,7 @@ python main.py --input 檔案.csv --encoding cp950     # 繁體中文 Big5
 
 ## 在公司電腦上要做的事
 
+1. `config.py` 的 `GROUP_COLUMNS`：第一個放站點欄位，後面放 key 欄位，例如 `["OPER_NAME", "你的key欄位"]`。同一站點、不同 key 會各自判斷。
 1. `COLUMNS`：右邊換成真實 CSV 的欄位名稱。
 2. `CATEGORIES`：列出每個製程類別的條件與標準抽樣率（由上往下，第一個符合的採用）。
 3. 門檻：`COMPARE_MODE`（`relative` 相對 / `absolute` 絕對）、`HIGH_THRESHOLD`、`LOW_THRESHOLD`。
@@ -76,9 +77,10 @@ python main.py --input 檔案.csv --encoding cp950     # 繁體中文 Big5
 
 - 原檔案若已有同名欄位，新欄位會自動改名為 `分類_2` 等，不會蓋掉原資料。
 - 一般數字會存成 Excel 數字；開頭是 0 的代碼（如 `007`）和超過 15 位數的編號保持文字。
-- `OPER_NAME` 空白的列，分類為 `無法判斷`。
+- `OPER_NAME` 空白的列，分類為 `無法判斷`；key 空白的列視為獨立的一組，照常判斷。
+- 同一組內 4 個欄位若仍有不同值，表示可能還需要加入其他 key 欄位到 `GROUP_COLUMNS`。
 
-**工作表「站點彙總」**：每個 OPER_NAME 一列，含 `初步分類`、`製程類別`、`標準抽樣率`、`差距`、`資料問題`，方便核對。
+**工作表「站點彙總」**：每組 OPER_NAME + key 一列，含 `初步分類`、`製程類別`、`標準抽樣率`、`差距`、`資料問題`，方便核對。
 
 **沒有 openpyxl 也可以用**：電腦上沒有安裝 openpyxl 時，程式會自動改為輸出 CSV。也可以自己用 `--output xxx.csv` 指定 CSV。CSV 模式會產生兩個檔案：
 

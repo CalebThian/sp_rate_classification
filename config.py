@@ -14,8 +14,11 @@ INPUT_CSV = "examples/fake_detail.csv"
 # .csv ：只有原檔案的所有欄位 + 「分類」「原因」兩欄
 OUTPUT_PATH = "output/classification_result.xlsx"
 
-# 用哪一欄來分組：每個不同的值會得到一個分類結果
-GROUP_COLUMN = "OPER_NAME"
+# 用哪些欄位來分組：每一種「組合」會各自得到一個分類結果
+#   ["OPER_NAME"]         → 每個站點一個結果
+#   ["OPER_NAME", "KEY"]  → 同一站點、不同 KEY 各自判斷
+# 第一個欄位要放站點；後面可以放一個或多個 key 欄位（改成真實 CSV 的欄位名稱）
+GROUP_COLUMNS = ["OPER_NAME", "KEY"]
 
 # 讀 CSV 時依序嘗試的編碼。
 # 公司系統匯出的檔案常見 utf-8（含 BOM）或 Big5 / cp950（繁體中文 Windows）。

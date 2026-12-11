@@ -50,7 +50,7 @@ def main():
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
 
-    parser = argparse.ArgumentParser(description="依 OPER_NAME 分類 sampling rate")
+    parser = argparse.ArgumentParser(description="依 OPER_NAME（+ key）分類 sampling rate")
     parser.add_argument("--input", default=config.INPUT_CSV, help="detail CSV 路徑")
     parser.add_argument("--output", default=config.OUTPUT_PATH,
                         help="結果檔路徑：.xlsx（預設）或 .csv")
@@ -76,8 +76,8 @@ def main():
         print(f"第一列：{df.iloc[0].to_dict()}")
     print("→ 如果上面的中文是亂碼，請加上 --encoding 指定其他編碼再跑一次\n")
 
-    result = classify(df, config.GROUP_COLUMN, cfg)
-    out, new_cols = build_output(raw, result, config.GROUP_COLUMN)
+    result = classify(df, config.GROUP_COLUMNS, cfg)
+    out, new_cols = build_output(raw, result, config.GROUP_COLUMNS)
 
     output = args.output
     if not output.lower().endswith(".csv") and not has_openpyxl():
@@ -102,7 +102,7 @@ def main():
         print(f"[錯誤] 無法寫入 {output}：檔案可能正在 Excel 裡開著，請先關閉再執行")
         sys.exit(1)
 
-    print(f"共 {len(result)} 個 {config.GROUP_COLUMN}，分類統計：")
+    print(f"共 {len(result)} 組（{' + '.join(config.GROUP_COLUMNS)}），分類統計：")
     print(result["分類"].value_counts().to_string())
     print(f"\n結果已存到 {output}")
 
