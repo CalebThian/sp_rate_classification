@@ -5,8 +5,12 @@ import os
 import tempfile
 import unittest
 
-import openpyxl
 import pandas as pd
+
+try:
+    import openpyxl
+except ImportError:  # 沒有安裝 openpyxl 時，略過寫 Excel 的測試
+    openpyxl = None
 
 from engine import Category, Settings, classify, clean_raw
 from excel_output import build_output, to_excel_value, write_excel
@@ -57,6 +61,7 @@ class TestBuildOutput(unittest.TestCase):
         self.assertEqual(labels[3], "無法判斷")             # 站點名稱空白
         self.assertEqual(out["OPER_NAME"].tolist()[2], "Ｂ")  # 原文字保持不變
 
+    @unittest.skipIf(openpyxl is None, "沒有安裝 openpyxl")
     def test_write_excel(self):
         out, cols = build_output(self.raw, self.result, "OPER_NAME")
         path = os.path.join(tempfile.mkdtemp(), "結果.xlsx")

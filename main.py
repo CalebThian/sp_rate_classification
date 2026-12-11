@@ -19,6 +19,15 @@ from engine import RuleFormatError, Settings, classify, clean_raw, read_csv_raw
 from excel_output import build_output, write_excel
 
 
+def has_openpyxl():
+    """檢查是否能輸出 Excel。"""
+    try:
+        import openpyxl  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
 def build_settings():
     """把 rules.py 的內容組成設定；格式寫錯會丟出 RuleFormatError。"""
     return Settings(
@@ -70,21 +79,32 @@ def main():
     result = classify(df, config.GROUP_COLUMN, cfg)
     out, new_cols = build_output(raw, result, config.GROUP_COLUMN)
 
-    out_dir = os.path.dirname(args.output)
+    output = args.output
+    if not output.lower().endswith(".csv") and not has_openpyxl():
+        output = os.path.splitext(output)[0] + ".csv"
+        print("[提醒] 這台電腦沒有安裝 openpyxl，無法輸出 Excel，改為輸出 CSV。")
+        print("       （要輸出 Excel 請執行：pip install openpyxl）\n")
+
+    out_dir = os.path.dirname(output)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
     try:
-        if args.output.lower().endswith(".csv"):
-            out.to_csv(args.output, index=False, encoding=config.OUTPUT_ENCODING)
+        if output.lower().endswith(".csv"):
+            # 主檔：原檔案格式 + 分類、原因
+            out.to_csv(output, index=False, encoding=config.OUTPUT_ENCODING)
+            # 副檔：站點彙總（Excel 版是第二張工作表）
+            summary_path = os.path.splitext(output)[0] + "_站點彙總.csv"
+            result.to_csv(summary_path, index=False, encoding=config.OUTPUT_ENCODING)
+            print(f"站點彙總已存到 {summary_path}")
         else:
-            write_excel(args.output, out, new_cols, result)
+            write_excel(output, out, new_cols, result)
     except PermissionError:
-        print(f"[錯誤] 無法寫入 {args.output}：檔案可能正在 Excel 裡開著，請先關閉再執行")
+        print(f"[錯誤] 無法寫入 {output}：檔案可能正在 Excel 裡開著，請先關閉再執行")
         sys.exit(1)
 
     print(f"共 {len(result)} 個 {config.GROUP_COLUMN}，分類統計：")
     print(result["分類"].value_counts().to_string())
-    print(f"\n結果已存到 {args.output}")
+    print(f"\n結果已存到 {output}")
 
 
 if __name__ == "__main__":
