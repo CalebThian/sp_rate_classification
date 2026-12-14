@@ -193,7 +193,8 @@ class TestSpecialRuleBeforeError(unittest.TestCase):
         out = run(df_of(("A", "ECD", None, None, "NO_SPEC")), self.cfg())
         self.assertEqual(out.loc["A", "分類"], "無規格類")
         self.assertEqual(out.loc["A", "初步分類"], ERROR_LABEL)
-        self.assertIn("指標有空值", out.loc["A", "資料問題"])
+        self.assertIn("Missing value: Sampling Rate", out.loc["A", "資料問題"])
+        self.assertIn("Missing value: Min Cpk", out.loc["A", "資料問題"])
 
     def test_later_rule_matches_when_earlier_errors_on_none(self):
         # 第一條比較 spec（None == "NO_SPEC" → False），第二條 cpk 0.8 → 符合
@@ -204,7 +205,7 @@ class TestSpecialRuleBeforeError(unittest.TestCase):
         # cpk 是空值：None < 1.0 會出錯，但只視為不符合；最後因資料缺漏判為無法判斷
         out = run(df_of(("A", "ECD", 25, None, "S")), self.cfg())
         self.assertEqual(out.loc["A", "分類"], ERROR_LABEL)
-        self.assertIn("min_cpk", out.loc["A", "原因"])
+        self.assertIn("Missing value: Min Cpk", out.loc["A", "原因"])
 
     def test_conflicting_values_but_special_matches(self):
         out = run(df_of(("A", "ECD", 25, 0.8, "S"), ("A", "ECD", 50, 0.8, "S")), self.cfg())

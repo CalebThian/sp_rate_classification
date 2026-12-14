@@ -26,6 +26,19 @@ ERROR_LABEL = "無法判斷"     # 計算出錯、空值、同站點數值不一
 
 RATE_KEY = "抽樣率"          # COLUMNS 裡一定要有這個 key
 
+# 訊息中顯示的指標名稱，例如「Missing value: Sampling Rate」
+# 想改顯示文字就改右邊；不在清單裡的指標直接顯示原名稱
+FIELD_DISPLAY_NAMES = {
+    "抽樣率": "Sampling Rate",
+    "min_cpk": "Min Cpk",
+    "spec": "SPEC",
+    "站點類別": "Oper Type",
+}
+
+
+def display_name(key):
+    return FIELD_DISPLAY_NAMES.get(key, key)
+
 
 @dataclass
 class Category:
@@ -236,7 +249,7 @@ def _standard_compare(s, cfg: Settings):
     回傳 (初步分類, 結果欄位, 比較說明, 資料問題清單)。
     資料有問題時初步分類是「無法判斷」；沒有對應類別時是「未分類」。
     """
-    problems = [f"指標有空值：{k}" for k in cfg.required_fields if _is_missing(s.get(k))]
+    problems = [f"Missing value: {display_name(k)}" for k in cfg.required_fields if _is_missing(s.get(k))]
     rate = s.get(RATE_KEY)
     if not _is_missing(rate) and not isinstance(rate, float):
         problems.append(f"抽樣率不是數字：{rate!r}")
