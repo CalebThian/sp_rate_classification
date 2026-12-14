@@ -16,6 +16,7 @@ import sys
 import config
 import rules
 from engine import RuleFormatError, Settings, classify, clean_raw, read_csv_raw
+from charts import make_html_report, make_png_charts
 from excel_output import build_output, write_excel
 
 
@@ -56,6 +57,7 @@ def main():
                         help="結果檔路徑：.xlsx（預設）或 .csv")
     parser.add_argument("--encoding", default=None,
                         help="強制使用的編碼，例如 utf-8-sig、cp950、big5、gb18030（預設自動判斷）")
+    parser.add_argument("--no-charts", action="store_true", help="不要產生統計圖表")
     args = parser.parse_args()
 
     # 先檢查 rules.py 格式，寫錯就直接告訴你是哪一條
@@ -105,6 +107,20 @@ def main():
     print(f"共 {len(result)} 組（{' + '.join(config.GROUP_COLUMNS)}），分類統計：")
     print(result["分類"].value_counts().to_string())
     print(f"\n結果已存到 {output}")
+
+    if not args.no_charts:
+        chart_dir = os.path.join(os.path.dirname(output) or ".", "charts")
+        print("\n產生統計圖表……")
+        pngs = make_png_charts(result, cfg, config.GROUP_COLUMNS, chart_dir)
+        if pngs is None:
+            print("  [略過] PNG 圖片：沒有安裝 matplotlib（pip install matplotlib）")
+        else:
+            print(f"  PNG 圖片 {len(pngs)} 張：{chart_dir}")
+        html = make_html_report(result, cfg, config.GROUP_COLUMNS, os.path.join(chart_dir, "統計圖表.html"))
+        if html is None:
+            print("  [略過] 互動式網頁：沒有安裝 plotly（pip install plotly）")
+        else:
+            print(f"  互動式網頁：{html}（用瀏覽器開啟）")
 
 
 if __name__ == "__main__":

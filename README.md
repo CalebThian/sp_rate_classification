@@ -25,13 +25,14 @@
 | `engine.py` | 分類引擎 | 不用 |
 | `main.py` | 執行入口 | 不用 |
 | `excel_output.py` | 輸出 Excel | 不用 |
+| `charts.py` | 統計圖表（PNG、互動式網頁） | 不用 |
 | `make_fake_data.py` | 產生假資料 | 不用 |
 | `test_engine.py` | 自動測試 | 不用 |
 
 ## 安裝與執行
 
 ```bash
-pip install -r requirements.txt      # pandas + openpyxl（寫 Excel 用）
+pip install -r requirements.txt      # pandas；openpyxl、matplotlib、plotly 為選用
 
 python make_fake_data.py              # 產生假資料（第一次測試用）
 python main.py                        # 用假資料跑一次
@@ -39,6 +40,27 @@ python main.py                        # 用假資料跑一次
 python main.py --input 你的檔案.csv --output output/result.xlsx  # 用真實資料
 python -m unittest -v                 # 確認引擎正常
 ```
+
+## 統計圖表
+
+每次執行後會在輸出資料夾的 `charts/` 產生（不想要圖表可加 `--no-charts`）：
+
+| 檔案 | 需要的套件 | 用途 |
+|---|---|---|
+| `1_分類數量.png` ～ `5_差距分布.png` | matplotlib | 貼進報告、簡報 |
+| `統計圖表.html` | plotly | 用瀏覽器開啟，滑鼠移上去可看站點名稱與數值、可縮放；**已內嵌 plotly，不需網路** |
+
+5 張圖：
+
+1. **分類數量**：整體有多少組過高、過低、正常……
+2. **製程類別 × 分類**：哪一種製程類別的問題最多
+3. **目前 vs 標準抽樣率**：虛線上方 = 過高、下方 = 過低，灰底是正常範圍
+4. **偏差最大的組合**：過高、過低各取前 15 名，可當作優先處理清單
+5. **差距分布**：依區間上色（低於下限 / 正常範圍 / 高於上限）
+
+顏色固定：紅 = 過高、藍 = 過低、灰 = 正常，特殊類別依序取色。圖 3、圖 5 的灰底用共用門檻；個別類別有自訂門檻時，分類以該類別為準。
+
+沒有安裝 matplotlib 或 plotly 時，該種圖表會略過，不影響分類結果。PNG 的中文字型會依序尋找「微軟正黑體」等常見字型；若圖中中文變成方框，表示電腦上找不到中文字型。
 
 ## 中文支援
 
