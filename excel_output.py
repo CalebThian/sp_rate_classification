@@ -3,7 +3,7 @@
 excel_output.py — 把分類結果寫回「原檔案格式」的 Excel（一般情況不需要修改）
 
 輸出的 Excel：
-  工作表 1「分類結果」：原 CSV 的每一列、每一欄都保持原樣，最後新增「分類」「原因」兩欄
+  工作表 1「分類結果」：原 CSV 的每一列、每一欄都保持原樣，最後新增「分類」「製程類別」「原因」三欄
                         （同一組 OPER_NAME + key 的每一列都會填上同樣的分類與原因）
   工作表 2「站點彙總」：每組 OPER_NAME + key 一列，含製程類別、標準抽樣率、資料問題等，方便核對
 """
@@ -51,8 +51,8 @@ def _unique_name(name, existing):
     return candidate
 
 
-def build_output(raw, result, group_columns, label_col="分類", reason_col="原因"):
-    """原始表格 + 每列對應的分類與原因（依分組欄位的組合對應）。"""
+def build_output(raw, result, group_columns, label_col="分類", category_col="製程類別", reason_col="原因"):
+    """原始表格 + 每列對應的「分類、製程類別、原因」（依分組欄位的組合對應）。"""
     group_columns = as_column_list(group_columns)
 
     # 用與分類時完全相同的整理方式（全形轉半形、去空白、NA → 空值），才對得起來
@@ -64,21 +64,26 @@ def build_output(raw, result, group_columns, label_col="分類", reason_col="原
     result_keys = [group_key(v) for v in result[group_columns].itertuples(index=False)]
     label_map = dict(zip(result_keys, result["分類"]))
     reason_map = dict(zip(result_keys, result["原因"]))
+    # 未分類 / 無法判斷 的組合沒有製程類別，留空白
+    categories = result["製程類別"] if "製程類別" in result.columns else pd.Series([None] * len(result))
+    category_map = {k: (None if pd.isna(c) else c) for k, c in zip(result_keys, categories)}
 
-    labels, reasons = [], []
+    labels, cats, reasons = [], [], []
     for values in clean[group_columns].itertuples(index=False):
         k = group_key(values)
         labels.append(label_map.get(k, ERROR_LABEL))
+        cats.append(category_map.get(k))
         reasons.append(reason_map.get(k, "找不到這一組的分類結果"))
 
     out = raw.copy()
     for col in out.columns:
         out[col] = out[col].map(to_excel_value)
-    label_name = _unique_name(label_col, set(out.columns))
-    out[label_name] = labels
-    reason_name = _unique_name(reason_col, set(out.columns))
-    out[reason_name] = reasons
-    return out, [label_name, reason_name]
+    new_cols = []
+    for name, values in ((label_col, labels), (category_col, cats), (reason_col, reasons)):
+        unique = _unique_name(name, set(out.columns))
+        out[unique] = values
+        new_cols.append(unique)
+    return out, new_cols
 
 
 def _display_width(text):
@@ -97,7 +102,7 @@ def write_excel(path, out, new_cols, summary):
         out.to_excel(writer, sheet_name="分類結果", index=False)
         summary.to_excel(writer, sheet_name="站點彙總", index=False)
 
-        new_fill = PatternFill("solid", fgColor="FFF2CC")  # 新增的兩欄用淡黃色標題
+        new_fill = PatternFill("solid", fgColor="FFF2CC")  # 新增的欄位用淡黃色標題
         for name, df in (("分類結果", out), ("站點彙總", summary)):
             ws = writer.sheets[name]
             ws.freeze_panes = "A2"                 # 凍結標題列

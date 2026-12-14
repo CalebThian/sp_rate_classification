@@ -48,7 +48,7 @@ class TestBuildOutput(unittest.TestCase):
         out, cols = build_output(self.raw, self.result, "OPER_NAME")
         self.assertEqual(len(out), len(self.raw))
         self.assertEqual(list(out.columns)[:5], list(self.raw.columns))
-        self.assertEqual(cols, ["分類_2", "原因"])        # 原檔已有「分類」，不覆蓋
+        self.assertEqual(cols, ["分類_2", "製程類別", "原因"])  # 原檔已有「分類」，不覆蓋
         self.assertEqual(out["分類"].tolist()[0], "舊")
         self.assertEqual(out["LOT"].tolist()[0], "007")
 
@@ -57,7 +57,9 @@ class TestBuildOutput(unittest.TestCase):
         labels = out[cols[0]].tolist()
         self.assertEqual(labels[:2], ["正常", "正常"])     # 同站點每列都填
         self.assertEqual(labels[2], "無法判斷")             # 全形 Ｂ 對得到，cpk 空值
-        self.assertIn("空值", out[cols[1]].tolist()[2])
+        self.assertIn("空值", out[cols[2]].tolist()[2])
+        self.assertEqual(out[cols[1]].tolist()[:2], ["X", "X"])   # 製程類別
+        self.assertTrue(pd.isna(out[cols[1]].tolist()[3]))         # 無法判斷 → 空白
         self.assertEqual(labels[3], "無法判斷")             # 站點名稱空白
         self.assertEqual(out["OPER_NAME"].tolist()[2], "Ｂ")  # 原文字保持不變
 
@@ -70,7 +72,8 @@ class TestBuildOutput(unittest.TestCase):
         self.assertEqual(wb.sheetnames, ["分類結果", "站點彙總"])
         ws = wb["分類結果"]
         self.assertEqual(ws.max_row, 5)
-        self.assertEqual(ws.cell(row=1, column=7).value, "原因")
+        self.assertEqual(ws.cell(row=1, column=7).value, "製程類別")
+        self.assertEqual(ws.cell(row=1, column=8).value, "原因")
         self.assertEqual(ws.cell(row=2, column=3).value, 25)          # 數字是數字
         self.assertEqual(ws.cell(row=2, column=2).value, "007")       # 代碼保持文字
 

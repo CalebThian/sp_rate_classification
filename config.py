@@ -10,8 +10,8 @@ config.py — 基本設定
 INPUT_CSV = "examples/fake_detail.csv"
 
 # 輸出結果的路徑（可以在執行時用 --output 覆蓋）
-# .xlsx：原檔案的所有欄位 + 「分類」「原因」兩欄，另有「站點彙總」工作表
-# .csv ：只有原檔案的所有欄位 + 「分類」「原因」兩欄
+# .xlsx：原檔案的所有欄位 + 「分類」「製程類別」「原因」三欄，另有「站點彙總」工作表
+# .csv ：只有原檔案的所有欄位 + 「分類」「製程類別」「原因」三欄
 OUTPUT_PATH = "output/classification_result.xlsx"
 
 # 用哪些欄位來分組：每一種「組合」會各自得到一個分類結果

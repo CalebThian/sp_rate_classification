@@ -92,7 +92,7 @@ def main():
         os.makedirs(out_dir, exist_ok=True)
     try:
         if output.lower().endswith(".csv"):
-            # 主檔：原檔案格式 + 分類、原因
+            # 主檔：原檔案格式 + 分類、製程類別、原因
             out.to_csv(output, index=False, encoding=config.OUTPUT_ENCODING)
             # 副檔：站點彙總（Excel 版是第二張工作表）
             summary_path = os.path.splitext(output)[0] + "_站點彙總.csv"
