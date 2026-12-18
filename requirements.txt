@@ -3,3 +3,4 @@ pandas>=1.1
 openpyxl>=3.0      # 輸出 Excel（沒有時改輸出 CSV）
 matplotlib>=3.3    # PNG 統計圖表
 plotly>=5.0        # 互動式網頁統計圖表
+mcp>=1.2           # 串接 Hermes Agent（mcp_server.py）時才需要

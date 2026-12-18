@@ -26,6 +26,7 @@
 | `main.py` | 執行入口 | 不用 |
 | `excel_output.py` | 輸出 Excel | 不用 |
 | `charts.py` | 統計圖表（PNG、互動式網頁） | 不用 |
+| `mcp_server.py` | 包成 MCP server，給 Hermes Agent 呼叫 | 不用 |
 | `make_fake_data.py` | 產生假資料 | 不用 |
 | `test_engine.py` | 自動測試 | 不用 |
 
@@ -114,3 +115,33 @@ python main.py --input 檔案.csv --encoding cp950     # 繁體中文 Big5
 特殊分類：`未分類`（不屬於任何製程類別）、`無法判斷`（欄位不存在、有空值、同一站點出現不同數值、計算出錯、特殊規則寫錯）。
 
 只要符合任一條特殊規則，就不會被判成 `無法判斷` 或 `未分類`；若當時資料有缺漏，會寫在 `資料問題` 欄供核對。
+
+## 串接 Hermes Agent（MCP）
+
+`mcp_server.py` 把分類工具包成 MCP server，Hermes 會用 stdio 啟動它。
+
+```bash
+pip install mcp
+python mcp_server.py --selftest     # 不經過 Hermes，先確認能跑
+```
+
+在 `~/.hermes/config.yaml` 加上（換成你的完整路徑；Windows 路徑請用 `/`）：
+
+```yaml
+mcp_servers:
+  sp_rate:
+    command: "/完整路徑/python"
+    args: ["/完整路徑/sp_rate_classification/mcp_server.py"]
+    timeout: 300
+    connect_timeout: 60
+```
+
+然後 `hermes mcp test sp_rate`，或在 Hermes 對話中輸入 `/reload mcp`。
+
+| Hermes 裡的工具 | 用途 |
+|---|---|
+| `mcp_sp_rate_classify_sampling_rate` | 跑分類，回傳各類別數量與輸出檔路徑 |
+| `mcp_sp_rate_get_group_detail` | 查某個 OPER_NAME 的分類與原因 |
+| `mcp_sp_rate_list_top_deviations` | 偏差最大的組合（優先處理清單） |
+
+⚠ MCP 透過 stdout 溝通，修改 `mcp_server.py` 時不要直接 `print`。
