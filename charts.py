@@ -66,6 +66,7 @@ def prepare(result, group_columns):
     cols = as_column_list(group_columns)
     df["組合"] = df[cols].apply(
         lambda r: " / ".join(str(v) for v in r if not pd.isna(v) and str(v) != ""), axis=1)
+    df["站點"] = df[cols[0]]
     for c in ("抽樣率", "標準抽樣率", "差距"):
         if c in df.columns:
             df[c] = pd.to_numeric(df[c], errors="coerce")
@@ -73,6 +74,31 @@ def prepare(result, group_columns):
         df["製程類別"] = np.nan
     df["製程類別"] = df["製程類別"].fillna("（無類別）")
     return df
+
+
+def label_counts(df, order, group_columns):
+    """每個分類有幾組、涵蓋幾個不同的站點。回傳 (表格, 圖上的文字標籤函式, 副標題)。
+
+    以 OPER_NAME + key 分組時，同一站點的不同 key 可能分在不同分類，
+    所以各分類的站點數加總可能大於總站點數。
+    """
+    t = df.groupby("分類").agg(組數=("組合", "size"), 站點數=("站點", "nunique"))
+    labels = [l for l in order if l in t.index] + [l for l in t.index if l not in order]
+    t = t.loc[labels]
+    total, stations = len(df), df["站點"].nunique()
+    by_key = len(as_column_list(group_columns)) > 1
+
+    def text(label):
+        n, k = t.loc[label, "組數"], t.loc[label, "站點數"]
+        if by_key:
+            return f"{n} 組・{k} 個站點（{n / total:.0%}）"
+        return f"{n} 個站點（{n / total:.0%}）"
+
+    if by_key:
+        subtitle = f"共 {total} 組、{stations} 個站點；同一站點的不同 key 可能分屬不同分類"
+    else:
+        subtitle = f"共 {total} 個站點"
+    return t, text, subtitle
 
 
 def scatter_group(label, cfg):
@@ -211,20 +237,19 @@ def make_png_charts(result, cfg, group_columns, out_dir):
         files.append(path)
 
     # 1. 分類數量 -------------------------------------------------------
-    counts = df["分類"].value_counts()
-    labels = [l for l in order if l in counts.index] + [l for l in counts.index if l not in order]
-    labels = labels[::-1]  # 橫條圖由上往下
-    fig, ax = plt.subplots(figsize=(8, _bar_height(len(labels))))
-    vals = [counts[l] for l in labels]
+    t, bar_text, subtitle = label_counts(df, order, group_columns)
+    labels = list(t.index)[::-1]  # 橫條圖由上往下
+    fig, ax = plt.subplots(figsize=(8.5, _bar_height(len(labels))))
+    vals = [t.loc[l, "組數"] for l in labels]
     ax.barh(labels, vals, color=[colors.get(l, NORMAL_COLOR) for l in labels], height=0.6)
-    for y, v in enumerate(vals):
-        ax.text(v, y, f" {v}（{v / len(df):.0%}）", va="center", color=INK, fontsize=10)
-    ax.set_xlim(0, max(vals) * 1.25)
+    for y, l in enumerate(labels):
+        ax.text(vals[y], y, f" {bar_text(l)}", va="center", color=INK, fontsize=10)
+    ax.set_xlim(0, max(vals) * 1.45)
     _int_ticks(ax.xaxis)
     ax.xaxis.grid(True, color=GRID, linewidth=0.8)
     ax.set_axisbelow(True)
-    ax.set_xlabel("組數")
-    _title(ax, "1. 分類數量", f"共 {len(df)} 組")
+    ax.set_xlabel("組數" if len(as_column_list(group_columns)) > 1 else "站點數")
+    _title(ax, "1. 分類數量", subtitle)
     save(fig, "1_分類數量.png")
 
     # 2. 製程類別 × 分類 ---------------------------------------------------
@@ -349,16 +374,19 @@ def make_html_report(result, cfg, group_columns, path):
     figs = []
 
     # 1. 分類數量
-    counts = df["分類"].value_counts()
-    labels = [l for l in order if l in counts.index] + [l for l in counts.index if l not in order]
+    t, bar_text, subtitle = label_counts(df, order, group_columns)
+    labels = list(t.index)
+    counts = t["組數"]
+    ys = labels[::-1]
     fig = go.Figure(go.Bar(
-        y=labels[::-1], x=[counts[l] for l in labels[::-1]], orientation="h",
-        marker_color=[colors.get(l, NORMAL_COLOR) for l in labels[::-1]],
-        text=[f"{counts[l]}（{counts[l] / len(df):.0%}）" for l in labels[::-1]],
-        textposition="outside", cliponaxis=False,
-        hovertemplate="%{y}：%{x} 組<extra></extra>",
+        y=ys, x=[t.loc[l, "組數"] for l in ys], orientation="h",
+        marker_color=[colors.get(l, NORMAL_COLOR) for l in ys],
+        text=[bar_text(l) for l in ys], textposition="outside", cliponaxis=False,
+        customdata=[[t.loc[l, "站點數"]] for l in ys],
+        hovertemplate="%{y}<br>%{x} 組，涵蓋 %{customdata[0]} 個站點<extra></extra>",
     ))
-    figs.append(layout(fig, "1. 分類數量", f"共 {len(df)} 組", 120 + 45 * len(labels)))
+    fig.update_xaxes(range=[0, max(counts) * 1.35])
+    figs.append(layout(fig, "1. 分類數量", subtitle, 120 + 45 * len(labels)))
 
     # 2. 製程類別 × 分類
     pivot = df.pivot_table(index="製程類別", columns="分類", values="組合", aggfunc="count", fill_value=0)

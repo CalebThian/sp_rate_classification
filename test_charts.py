@@ -8,7 +8,8 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from charts import gap_bin_edges, make_html_report, make_png_charts, split_by_threshold
+from charts import (gap_bin_edges, label_counts, label_order, make_html_report, make_png_charts,
+                    prepare, split_by_threshold)
 from engine import Category, Settings, SpecialRule, classify
 
 try:
@@ -53,6 +54,23 @@ class TestBins(unittest.TestCase):
             for idx in np.nonzero(np.histogram(part, bins=edges)[0])[0]:
                 owner[idx].add(i)
         self.assertTrue(all(len(o) <= 1 for o in owner))
+
+
+class TestLabelCounts(unittest.TestCase):
+    def test_groups_and_stations(self):
+        result, cfg = sample_result()
+        order, _ = label_order(cfg)
+        t, text, subtitle = label_counts(prepare(result, ["OPER_NAME", "KEY"]), order, ["OPER_NAME", "KEY"])
+        self.assertEqual(t["組數"].sum(), len(result))
+        self.assertIn("組・", text(t.index[0]))
+        self.assertIn("個站點", subtitle)
+
+    def test_station_only_grouping(self):
+        result, cfg = sample_result()
+        result = result[result["KEY"] == "K1"].drop(columns="KEY")
+        order, _ = label_order(cfg)
+        t, text, _ = label_counts(prepare(result, ["OPER_NAME"]), order, ["OPER_NAME"])
+        self.assertNotIn("組", text(t.index[0]))        # 只用站點分組時，組數 = 站點數，只顯示站點
 
 
 @unittest.skipUnless(HAS_MPL, "沒有安裝 matplotlib")
