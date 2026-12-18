@@ -6,7 +6,7 @@ charts.py — 統計圖表（一般情況不需要修改）
   B. PNG 圖片（matplotlib）：適合貼進報告、簡報
   C. 互動式網頁 HTML（plotly）：滑鼠移上去可看站點名稱與數值，可縮放；不需要網路
 
-  1. 分類數量            ：整體有多少組過高、過低、正常……
+  1. 分類數量            ：整體有多少組過高、過低、正常……，每一類再依站點類別拆分
   2. 製程類別 × 分類      ：哪一種製程類別的問題最多
   3. 目前 vs 標準抽樣率   ：對角線上方 = 過高，下方 = 過低，離線越遠偏差越大
   4. 偏差最大的組合       ：最該優先處理的清單
@@ -66,7 +66,6 @@ def prepare(result, group_columns):
     cols = as_column_list(group_columns)
     df["組合"] = df[cols].apply(
         lambda r: " / ".join(str(v) for v in r if not pd.isna(v) and str(v) != ""), axis=1)
-    df["站點"] = df[cols[0]]
     for c in ("抽樣率", "標準抽樣率", "差距"):
         if c in df.columns:
             df[c] = pd.to_numeric(df[c], errors="coerce")
@@ -76,29 +75,42 @@ def prepare(result, group_columns):
     return df
 
 
-def label_counts(df, order, group_columns):
-    """每個分類有幾組、涵蓋幾個不同的站點。回傳 (表格, 圖上的文字標籤函式, 副標題)。
+# 站點類別的顏色（避開紅、藍，因為紅藍已代表過高、過低；此順序已通過色弱檢查）
+TYPE_COLORS = ["#00b894", "#f47230", "#6a4ce2", "#ee7fac", "#f2a600", "#008a17"]
+TYPE_FIELD = "站點類別"
+OTHER_TYPE = "其他"
+BLANK_TYPE = "（空白）"
 
-    以 OPER_NAME + key 分組時，同一站點的不同 key 可能分在不同分類，
-    所以各分類的站點數加總可能大於總站點數。
+
+def type_breakdown(df, order):
+    """每個分類底下，各站點類別各有幾組。
+
+    回傳 (表格：列 = 分類、欄 = 站點類別, 站點類別的顏色)。
+    站點類別依整體數量由多到少排列，顏色固定跟著站點類別走；
+    超過 6 種時，數量最少的合併成「其他」。
     """
-    t = df.groupby("分類").agg(組數=("組合", "size"), 站點數=("站點", "nunique"))
-    labels = [l for l in order if l in t.index] + [l for l in t.index if l not in order]
-    t = t.loc[labels]
-    total, stations = len(df), df["站點"].nunique()
-    by_key = len(as_column_list(group_columns)) > 1
+    types = df[TYPE_FIELD].where(df[TYPE_FIELD].notna(), BLANK_TYPE).astype(str) \
+        if TYPE_FIELD in df.columns else pd.Series(BLANK_TYPE, index=df.index)
+    ranked = [t for t in types.value_counts().index if t != BLANK_TYPE]
+    if len(ranked) > len(TYPE_COLORS):
+        keep = ranked[:len(TYPE_COLORS) - 1]
+        types = types.where(types.isin(keep + [BLANK_TYPE]), OTHER_TYPE)
+        ranked = keep + [OTHER_TYPE]
+    type_order = ranked + ([BLANK_TYPE] if (types == BLANK_TYPE).any() else [])
+    colors = {t: TYPE_COLORS[i] for i, t in enumerate(ranked) if t != OTHER_TYPE}
+    colors[OTHER_TYPE] = NORMAL_COLOR
+    colors[BLANK_TYPE] = UNMATCHED_COLOR
 
-    def text(label):
-        n, k = t.loc[label, "組數"], t.loc[label, "站點數"]
-        if by_key:
-            return f"{n} 組・{k} 個站點（{n / total:.0%}）"
-        return f"{n} 個站點（{n / total:.0%}）"
+    table = pd.crosstab(df["分類"], types).reindex(columns=type_order, fill_value=0)
+    labels = [l for l in order if l in table.index] + [l for l in table.index if l not in order]
+    return table.loc[labels], colors
 
-    if by_key:
-        subtitle = f"共 {total} 組、{stations} 個站點；同一站點的不同 key 可能分屬不同分類"
-    else:
-        subtitle = f"共 {total} 個站點"
-    return t, text, subtitle
+
+def breakdown_text(row, total):
+    """例如：60 組（33%）：ECD 20、REG 30、THK 10"""
+    n = int(row.sum())
+    parts = "、".join(f"{t} {int(v)}" for t, v in row.items() if v > 0)
+    return f"{n} 組（{n / total:.0%}）：{parts}"
 
 
 def scatter_group(label, cfg):
@@ -236,20 +248,25 @@ def make_png_charts(result, cfg, group_columns, out_dir):
         plt.close(fig)
         files.append(path)
 
-    # 1. 分類數量 -------------------------------------------------------
-    t, bar_text, subtitle = label_counts(df, order, group_columns)
-    labels = list(t.index)[::-1]  # 橫條圖由上往下
-    fig, ax = plt.subplots(figsize=(8.5, _bar_height(len(labels))))
-    vals = [t.loc[l, "組數"] for l in labels]
-    ax.barh(labels, vals, color=[colors.get(l, NORMAL_COLOR) for l in labels], height=0.6)
+    # 1. 分類數量（依站點類別拆分） -------------------------------------------
+    table, type_colors = type_breakdown(df, order)
+    labels = list(table.index)[::-1]  # 橫條圖由上往下
+    fig, ax = plt.subplots(figsize=(10, _bar_height(len(labels)) + 0.4))
+    left = np.zeros(len(labels))
+    for t in table.columns:
+        vals = table.loc[labels, t].values
+        ax.barh(labels, vals, left=left, color=type_colors[t], edgecolor="white",
+                linewidth=1.2, height=0.6, label=t)
+        left += vals
     for y, l in enumerate(labels):
-        ax.text(vals[y], y, f" {bar_text(l)}", va="center", color=INK, fontsize=10)
-    ax.set_xlim(0, max(vals) * 1.45)
+        ax.text(left[y], y, "  " + breakdown_text(table.loc[l], len(df)), va="center", color=INK, fontsize=9)
+    ax.set_xlim(0, left.max() * 1.9)
     _int_ticks(ax.xaxis)
     ax.xaxis.grid(True, color=GRID, linewidth=0.8)
     ax.set_axisbelow(True)
-    ax.set_xlabel("組數" if len(as_column_list(group_columns)) > 1 else "站點數")
-    _title(ax, "1. 分類數量", subtitle)
+    ax.set_xlabel("組數")
+    ax.legend(title="站點類別", loc="lower right", frameon=False, fontsize=9, title_fontsize=9)
+    _title(ax, "1. 分類數量（依站點類別）", f"共 {len(df)} 組；每根長條依站點類別分段")
     save(fig, "1_分類數量.png")
 
     # 2. 製程類別 × 分類 ---------------------------------------------------
@@ -373,20 +390,27 @@ def make_html_report(result, cfg, group_columns, path):
 
     figs = []
 
-    # 1. 分類數量
-    t, bar_text, subtitle = label_counts(df, order, group_columns)
-    labels = list(t.index)
-    counts = t["組數"]
+    # 1. 分類數量（依站點類別拆分）
+    table, type_colors = type_breakdown(df, order)
+    labels = list(table.index)
+    counts = table.sum(axis=1)
     ys = labels[::-1]
-    fig = go.Figure(go.Bar(
-        y=ys, x=[t.loc[l, "組數"] for l in ys], orientation="h",
-        marker_color=[colors.get(l, NORMAL_COLOR) for l in ys],
-        text=[bar_text(l) for l in ys], textposition="outside", cliponaxis=False,
-        customdata=[[t.loc[l, "站點數"]] for l in ys],
-        hovertemplate="%{y}<br>%{x} 組，涵蓋 %{customdata[0]} 個站點<extra></extra>",
-    ))
-    fig.update_xaxes(range=[0, max(counts) * 1.35])
-    figs.append(layout(fig, "1. 分類數量", subtitle, 120 + 45 * len(labels)))
+    fig = go.Figure()
+    for t in table.columns:
+        vals = table.loc[ys, t].values
+        fig.add_trace(go.Bar(
+            y=ys, x=vals, name=t, orientation="h",
+            marker=dict(color=type_colors[t], line=dict(color="white", width=1.5)),
+            customdata=np.stack([vals / counts.loc[ys].values * 100], axis=1),
+            hovertemplate=f"%{{y}}<br>{t}：%{{x}} 組（佔此分類 %{{customdata[0]:.0f}}%）<extra></extra>",
+        ))
+    for l in ys:
+        fig.add_annotation(x=counts[l], y=l, text="  " + breakdown_text(table.loc[l], len(df)),
+                           showarrow=False, xanchor="left", font=dict(size=11, color=INK))
+    fig.update_layout(barmode="stack", legend_title_text="站點類別")
+    fig.update_xaxes(range=[0, counts.max() * 1.9], title="組數")
+    figs.append(layout(fig, "1. 分類數量（依站點類別）", f"共 {len(df)} 組；每根長條依站點類別分段",
+                       150 + 45 * len(labels)))
 
     # 2. 製程類別 × 分類
     pivot = df.pivot_table(index="製程類別", columns="分類", values="組合", aggfunc="count", fill_value=0)
