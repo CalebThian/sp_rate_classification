@@ -11,6 +11,11 @@ Hermes 會用 stdio 啟動這支程式，所以：
   get_group_detail        查某個 OPER_NAME 的分類結果與原因
   list_top_deviations     列出偏差最大的組合（優先處理清單）
 
+兩種啟動方式：
+  python mcp_server.py                       # stdio：Hermes 和這支程式在「同一台」電腦
+  python mcp_server.py --http --port 8765    # HTTP：Hermes 在「另一台」電腦，用網址連進來
+      HTTP 模式建議設定環境變數 SP_RATE_TOKEN，Hermes 要帶 Authorization: Bearer <token> 才能呼叫
+
 測試：
   python mcp_server.py --selftest     # 不經過 Hermes，直接用假資料跑一次
 """
@@ -148,11 +153,57 @@ def list_top_deviations(label: str = "", top_n: int = 15) -> dict:
     return {"count": int(len(df)), "rows": df.to_dict(orient="records")}
 
 
+class _TokenGate:
+    """HTTP 模式的簡單門禁：有設定 SP_RATE_TOKEN 時，要求 Authorization: Bearer <token>"""
+
+    def __init__(self, app, token):
+        self.app, self.token = app, token
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and self.token:
+            headers = dict(scope.get("headers") or [])
+            auth = headers.get(b"authorization", b"").decode("latin-1")
+            if auth != f"Bearer {self.token}":
+                await send({"type": "http.response.start", "status": 401,
+                            "headers": [(b"content-type", b"text/plain; charset=utf-8")]})
+                await send({"type": "http.response.body", "body": b"Unauthorized"})
+                return
+        await self.app(scope, receive, send)
+
+
+def run_http(host, port):
+    import uvicorn
+    try:   # mcp 2.x
+        app = mcp.streamable_http_app(host=host)
+    except TypeError:   # mcp 1.x
+        mcp.settings.host = host
+        if host not in ("127.0.0.1", "localhost"):
+            # 1.x 建立時預設只接受 localhost 的 Host 標頭，其他電腦連進來會得到 421
+            from mcp.server.transport_security import TransportSecuritySettings
+            mcp.settings.transport_security = TransportSecuritySettings(
+                enable_dns_rebinding_protection=False)
+        app = mcp.streamable_http_app()
+    token = os.environ.get("SP_RATE_TOKEN", "")
+    if not token:
+        print("[提醒] 沒有設定 SP_RATE_TOKEN，同網段的任何人都能呼叫這個服務", file=sys.stderr)
+    print(f"MCP 服務網址：http://<這台電腦的IP>:{port}/mcp", file=sys.stderr)
+    uvicorn.run(_TokenGate(app, token), host=host, port=port)
+
+
 if __name__ == "__main__":
-    if "--selftest" in sys.argv:
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--http", action="store_true", help="用 HTTP 提供服務（Hermes 在另一台電腦）")
+    ap.add_argument("--host", default="0.0.0.0", help="HTTP 模式綁定的位址")
+    ap.add_argument("--port", type=int, default=8765)
+    a = ap.parse_args()
+    if a.selftest:
         import json
         print(json.dumps(classify_sampling_rate(output_path="output/selftest.xlsx"),
                          ensure_ascii=False, indent=2, default=str))
         print(json.dumps(list_top_deviations(top_n=3), ensure_ascii=False, indent=2, default=str))
+    elif a.http:
+        run_http(a.host, a.port)
     else:
         mcp.run()  # stdio 模式，給 Hermes 用

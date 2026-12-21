@@ -145,3 +145,32 @@ mcp_servers:
 | `mcp_sp_rate_list_top_deviations` | 偏差最大的組合（優先處理清單） |
 
 ⚠ MCP 透過 stdout 溝通，修改 `mcp_server.py` 時不要直接 `print`。
+
+### Hermes 在另一台電腦（HTTP 模式）
+
+Hermes 裝在公司伺服器、你用網址開 dashboard 時，有兩種做法：
+
+**A. 程式放在 Hermes 那台伺服器**：在伺服器上 `git clone`、`pip install -r requirements.txt`，再到 dashboard 的 **MCP** 頁面新增 stdio server（command 填 python 完整路徑，args 填 `mcp_server.py` 完整路徑）。CSV 也要放在伺服器上。
+
+**B. 程式留在資料所在的電腦，用 HTTP 提供給 Hermes**：
+
+```bash
+# Windows PowerShell： $env:SP_RATE_TOKEN="自己想一串長密碼"
+export SP_RATE_TOKEN="自己想一串長密碼"
+python mcp_server.py --http --port 8765
+```
+
+然後到 dashboard 的 **MCP** 頁面新增 HTTP server，URL 填 `http://<這台電腦的IP>:8765/mcp`。
+dashboard 若無法填 header，改在 Hermes 伺服器的 `~/.hermes/config.yaml` 寫：
+
+```yaml
+mcp_servers:
+  sp_rate:
+    url: "http://<這台電腦的IP>:8765/mcp"
+    headers:
+      Authorization: "Bearer 自己想一串長密碼"
+    timeout: 300
+```
+
+注意：B 模式下 `input_csv` 指的是**跑 mcp_server.py 那台電腦**上的路徑；這個視窗關掉，Hermes 就呼叫不到工具。
+
